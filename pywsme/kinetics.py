@@ -75,6 +75,8 @@ class TransitionPathResult:
     pre_tp_profile: np.ndarray
     time_unit: str
     n_units: int = 1
+    traj_time: Optional[np.ndarray] = None
+    traj_rc: Optional[np.ndarray] = None
 
     def plot_summary(self, **kwargs):
         """Plot the 3-panel transition-path summary figure.
@@ -256,6 +258,7 @@ def simulate_transition_paths(
     rc_folded: Optional[int] = None,
     elements: Optional[List[SecondaryStructureElement]] = None,
     k0_per_us: Optional[float] = None,
+    max_traj_points: int = 8000,
     seed: int = 42,
 ) -> TransitionPathResult:
     """Sample folding transition paths via Gillespie KMC on the WSME graph."""
@@ -322,6 +325,10 @@ def simulate_transition_paths(
 
     k_scale = 1.0 if k0_per_us is None else float(k0_per_us)
     time_unit = "a.u. (1/k0)" if k0_per_us is None else "us"
+
+    elapsed_time = 0.0
+    traj_time_list: List[float] = [0.0]
+    traj_rc_list: List[int] = [0]
 
     for _ in range(max_steps):
         if len(tp_times) >= n_paths:
@@ -397,6 +404,7 @@ def simulate_transition_paths(
                 break
 
         move_pos, new_islands, new_loop, new_lw = neigh_moves[chosen]
+        elapsed_time += dt
         if move_pos >= 0:
             nv = 1 - state_list[move_pos]
             state_list[move_pos] = nv
@@ -405,6 +413,10 @@ def simulate_transition_paths(
         islands = new_islands
         loop_closed = new_loop
         curr_lw = new_lw
+
+        if len(traj_time_list) < max_traj_points:
+            traj_time_list.append(elapsed_time)
+            traj_rc_list.append(curr_rc)
 
         if curr_rc <= rc_unfolded:
             in_tp = False
@@ -496,4 +508,6 @@ def simulate_transition_paths(
         pre_tp_profile=pre_tp_profile,
         time_unit=time_unit,
         n_units=N,
+        traj_time=np.asarray(traj_time_list, dtype=np.float64),
+        traj_rc=np.asarray(traj_rc_list, dtype=np.int32),
     )

@@ -3,18 +3,20 @@ Generate the two publication figures for the pyWSME Bioinformatics Applications 
 
 - Figure 1 (fig1_fes_comparison.pdf):
     Unified 3-column layout (CI2, FynSH3, Adenylate Kinase) with:
-      * Row 1: small VMD/Tachyon cartoon + small split residue/block contact map
+      * Row 1: small VMD/Tachyon cartoon (extending left of the PMF y-axis) +
+               small split residue/block contact map
       * Row 2: single-residue (L=1) 1D FES for SSA, DSA, DSAw/L, Exact 2^N
       * Row 3: block-WSME (L=2, 2, 3) 1D FES for SSA, DSA, DSAw/L, Exact 2^N
 
 - Figure 2 (fig2_villin_tp_mechanisms.pdf):
-    Transition-path (TP) analysis and folding mechanisms on Villin HP35
-    (2F4K, 35 aa, calibrated to Tm_exp = 361 K) using pyWSME Gillespie KMC:
-      * Panel A: VMD cartoon of Villin HP35 + 2D FES (n_N, n_C)
-      * Panel B: Transition-path time distribution P(t_TP)
-      * Panel C: Secondary-structure helix formation order fractions
-      * Panel D: Time-rescaled residue folding profile P_i(t/t_TP) with
-                 pre-TP unfolded baseline and VMD-colored SS sidebar
+    Vertical 2x2 + full-width bottom row layout on Villin HP35 (2F4K, 35 aa,
+    calibrated to Tm_exp = 361 K, N_TP = 1000):
+      * (A) VMD/Tachyon cartoon of Villin HP35
+      * (B) Representative Gillespie KMC folding trajectory n(t)/N
+      * (C) Transition-path time distribution P(t_TP)
+      * (D) Fraction of TPs by helix formation order
+      * (E) Full-width time-rescaled residue folding profile P_i(t/t_TP) with
+            pre-TP unfolded baseline and VMD-colored SS sidebar
 """
 
 from __future__ import annotations
@@ -32,7 +34,6 @@ from pywsme import (
     METHOD_STYLES,
     VALID_METHODS,
     WSMEModel,
-    WSMEParameters,
     apply_publication_style,
     detect_ss_elements,
 )
@@ -77,25 +78,34 @@ PROTEINS = [
 
 
 def build_unified_fig1() -> None:
-    """Build unified Figure 1: small VMD cartoon + contact map above 1D FES."""
+    """Build unified Figure 1 with larger PMF fonts and cartoons reaching left of y-axis."""
     apply_publication_style()
+    mpl.rcParams.update(
+        {
+            "axes.labelsize": 11.2,
+            "xtick.labelsize": 9.8,
+            "ytick.labelsize": 9.8,
+            "legend.fontsize": 10.5,
+        }
+    )
+
     summary = json.loads((OUT_DIR / "benchmark_summary.json").read_text())
     tm_lookup = {
         (r["protein"], r["level"], r["method"]): r["tm_K"] for r in summary
     }
 
-    fig = plt.figure(figsize=(9.8, 6.4))
+    fig = plt.figure(figsize=(10.2, 6.7))
     outer = gridspec.GridSpec(
         3,
         3,
         figure=fig,
-        height_ratios=[0.72, 1.0, 1.0],
+        height_ratios=[0.74, 1.0, 1.0],
         hspace=0.26,
-        wspace=0.24,
-        left=0.07,
+        wspace=0.25,
+        left=0.075,
         right=0.985,
-        top=0.90,
-        bottom=0.075,
+        top=0.895,
+        bottom=0.08,
     )
 
     row_labels = [["A", "B", "C"], ["D", "E", "F"], ["G", "H", "I"]]
@@ -115,14 +125,21 @@ def build_unified_fig1() -> None:
         n_blk = cmap.n_blocks
         bsize = cmap.block_size
 
-        # --- Row 0: mini VMD cartoon (left) + mini split contact map (right) ---
+        # --- Row 0: VMD cartoon (reaching left of PMF y-axis) + split contact map ---
         inner = gridspec.GridSpecFromSubplotSpec(
-            1, 2, subplot_spec=outer[0, col], width_ratios=[1.05, 1.0], wspace=0.06
+            1, 2, subplot_spec=outer[0, col], width_ratios=[1.12, 0.98], wspace=0.04
         )
         ax_img = fig.add_subplot(inner[0, 0])
         img = imread(VMD_DIR / f"{pid}.png")
         ax_img.imshow(img)
         ax_img.axis("off")
+
+        # Shift cartoon left so it extends slightly beyond the PMF y-axis
+        pos_img = ax_img.get_position()
+        shift_l = 0.032
+        ax_img.set_position(
+            [pos_img.x0 - shift_l, pos_img.y0 - 0.005, pos_img.width + shift_l, pos_img.height + 0.01]
+        )
 
         ax_cm = fig.add_subplot(inner[0, 1])
         res_mat = cmap.sr_contacts
@@ -144,47 +161,46 @@ def build_unified_fig1() -> None:
             extent=[1, n_res, 1, n_res],
             interpolation="nearest",
         )
-        ax_cm.plot([1, n_res], [1, n_res], color="0.4", ls="--", lw=0.6)
+        ax_cm.plot([1, n_res], [1, n_res], color="0.4", ls="--", lw=0.65)
         ax_cm.set_xticks([])
         ax_cm.set_yticks([])
         for sp in ax_cm.spines.values():
-            sp.set_linewidth(0.6)
+            sp.set_linewidth(0.7)
             sp.set_color("0.45")
         ax_cm.text(
             0.05,
             0.94,
             "Res",
             transform=ax_cm.transAxes,
-            fontsize=6.5,
+            fontsize=7.6,
             color="#154360",
             fontweight="bold",
             va="top",
-            bbox={"facecolor": "white", "alpha": 0.78, "edgecolor": "none", "pad": 0.6},
+            bbox={"facecolor": "white", "alpha": 0.82, "edgecolor": "none", "pad": 0.8},
         )
         ax_cm.text(
             0.95,
             0.06,
             f"Blk $L={bsize}$",
             transform=ax_cm.transAxes,
-            fontsize=6.5,
+            fontsize=7.6,
             color="#154360",
             fontweight="bold",
             ha="right",
             va="bottom",
-            bbox={"facecolor": "white", "alpha": 0.78, "edgecolor": "none", "pad": 0.6},
+            bbox={"facecolor": "white", "alpha": 0.82, "edgecolor": "none", "pad": 0.8},
         )
 
-        # Column title spanning the cartoon + contact map pair
         pos_l = ax_img.get_position()
         pos_r = ax_cm.get_position()
         x_mid = 0.5 * (pos_l.x0 + pos_r.x1)
         fig.text(
             x_mid,
-            pos_l.y1 + 0.012,
+            pos_r.y1 + 0.015,
             f"{row_labels[0][col]}  {prot['name']} ({n_res} aa, {prot['fold']})",
             ha="center",
             va="bottom",
-            fontsize=9.0,
+            fontsize=10.2,
             fontweight="bold",
         )
 
@@ -202,7 +218,7 @@ def build_unified_fig1() -> None:
                     compute_2d=False,
                 )
                 st = METHOD_STYLES[method]
-                lw = 1.85 if method in ("dsawl", "exact") else 1.35
+                lw = 2.0 if method in ("dsawl", "exact") else 1.5
                 ax.plot(
                     res.rc_fraction,
                     res.fes_1d,
@@ -235,10 +251,10 @@ def build_unified_fig1() -> None:
                 0.95,
                 f"{row_labels[row_idx][col]}  {tag}",
                 transform=ax.transAxes,
-                fontsize=8.0,
+                fontsize=9.4,
                 fontweight="bold",
                 va="top",
-                bbox={"facecolor": "white", "alpha": 0.78, "edgecolor": "none", "pad": 1.2},
+                bbox={"facecolor": "white", "alpha": 0.80, "edgecolor": "none", "pad": 1.4},
             )
             if row_idx == 1:
                 ax.set_xticklabels([])
@@ -254,7 +270,7 @@ def build_unified_fig1() -> None:
         bbox_to_anchor=(0.52, 0.985),
         ncol=4,
         frameon=False,
-        fontsize=8.8,
+        fontsize=10.5,
     )
 
     for dest in (OUT_DIR, MANUSCRIPT_FIG_DIR):
@@ -264,160 +280,182 @@ def build_unified_fig1() -> None:
     print("Saved unified fig1_fes_comparison.pdf/.png")
 
 
-def build_villin_tp_fig2() -> None:
-    """Build Figure 2: Villin HP35 (2F4K) transition-path analysis & folding mechanisms."""
+def build_villin_tp_fig2(force_rerun: bool = False) -> None:
+    """Build vertical 2x2 + full-width bottom row Figure 2 on Villin HP35 (2F4K)."""
     apply_publication_style()
+    mpl.rcParams.update(
+        {
+            "axes.labelsize": 10.2,
+            "xtick.labelsize": 9.0,
+            "ytick.labelsize": 9.0,
+            "legend.fontsize": 8.5,
+        }
+    )
     VMD_DIR.mkdir(parents=True, exist_ok=True)
+    cache_npz = OUT_DIR / "villin_tp_1000_cache.npz"
 
     villin_pdb = DATA_DIR / "2F4K.pdb"
-    aligned_pdb = VMD_DIR / "2F4K_aligned.pdb"
-    _write_pca_aligned_pdb(villin_pdb, aligned_pdb, chain="A")
-    villin_png = _render_vmd_protein(aligned_pdb, VMD_DIR / "2F4K", zoom=1.30)
-    print(f"Rendered VMD cartoon: {villin_png.name}")
+    villin_png = VMD_DIR / "2F4K.png"
+    if not villin_png.exists():
+        aligned_pdb = VMD_DIR / "2F4K_aligned.pdb"
+        _write_pca_aligned_pdb(villin_pdb, aligned_pdb, chain="A")
+        _render_vmd_protein(aligned_pdb, VMD_DIR / "2F4K", zoom=1.30)
 
-    # Calibrate Villin HP35 to experimental Tm = 361.0 K (Lindorff-Larsen 2011)
     model = WSMEModel.from_pdb(villin_pdb, chain="A", block_size=1)
-    eps_cal, res_tm, met_tm = model.calibrate_vdw_energy(
+    eps_cal, _, met_tm = model.calibrate_vdw_energy(
         target_tm=361.0,
         method="dsawl",
         level="residue",
         tol=1e-4,
         update_params=True,
     )
-    res_2d = model.solve(
-        "dsawl", level="residue", temperature=361.0, compute_pathway=True, compute_2d=True
-    )
     elems = detect_ss_elements(
         model.contact_map.ss_mask, ss_codes=model.contact_map.ss_codes, min_length=4
     )
-    print(
-        f"Villin HP35 (2F4K, {model.structure.n_res} aa): eps_cal={eps_cal*1000:.2f} J/mol, "
-        f"barrier={met_tm.barrier_kj:.2f} kJ/mol ({met_tm.barrier_kt:.2f} RT), "
-        f"elements={[(e.index, e.ss_type, e.start+1, e.end+1) for e in elems]}"
-    )
 
-    tp = model.simulate_transition_paths(
-        level="residue",
-        temperature=361.0,
-        n_paths=1000,
-        max_steps=4_000_000,
-        rc_unfolded=max(5, met_tm.rc_unfolded),
-        rc_folded=min(29, met_tm.rc_folded),
-        elements=elems,
-        seed=42,
-    )
-    print(
-        f"Collected {tp.n_paths} TPs; top mechanisms: "
-        + ", ".join(
-            f"{k}:{v:.2f}"
-            for k, v in sorted(tp.mechanism_fractions.items(), key=lambda kv: -kv[1])[:4]
+    if cache_npz.exists() and not force_rerun:
+        data = np.load(cache_npz, allow_pickle=True)
+        tp_times = data["tp_times"]
+        tp_profile = data["tp_profile"]
+        pre_tp_profile = data["pre_tp_profile"]
+        traj_time = data["traj_time"]
+        traj_rc = data["traj_rc"]
+        rc_u = int(data["rc_u"])
+        rc_f = int(data["rc_f"])
+        mech_keys = list(data["mech_keys"])
+        mech_vals = list(data["mech_vals"])
+        n_paths = int(len(tp_times))
+    else:
+        rc_u = max(5, met_tm.rc_unfolded)
+        rc_f = min(29, met_tm.rc_folded)
+        tp = model.simulate_transition_paths(
+            level="residue",
+            temperature=361.0,
+            n_paths=1000,
+            max_steps=4_000_000,
+            rc_unfolded=rc_u,
+            rc_folded=rc_f,
+            elements=elems,
+            max_traj_points=6000,
+            seed=42,
         )
-    )
+        tp_times = tp.tp_times
+        tp_profile = tp.tp_profile
+        pre_tp_profile = tp.pre_tp_profile
+        traj_time = tp.traj_time
+        traj_rc = tp.traj_rc
+        mech_keys = list(tp.mechanism_fractions.keys())
+        mech_vals = [tp.mechanism_fractions[k] for k in mech_keys]
+        n_paths = tp.n_paths
+        np.savez(
+            cache_npz,
+            tp_times=tp_times,
+            tp_profile=tp_profile,
+            pre_tp_profile=pre_tp_profile,
+            traj_time=traj_time,
+            traj_rc=traj_rc,
+            rc_u=rc_u,
+            rc_f=rc_f,
+            mech_keys=np.array(mech_keys),
+            mech_vals=np.array(mech_vals),
+        )
+        villin_stats = {
+            "n_res": model.structure.n_res,
+            "tm_exp_K": 361.0,
+            "eps_cal_J_mol": round(eps_cal * 1000.0, 2),
+            "barrier_kj": round(met_tm.barrier_kj, 2),
+            "barrier_kt": round(met_tm.barrier_kt, 2),
+            "n_paths": n_paths,
+            "mean_t_tp": round(float(np.mean(tp_times)), 2),
+            "median_t_tp": round(float(np.median(tp_times)), 2),
+            "mechanisms": {k: round(float(v), 3) for k, v in zip(mech_keys, mech_vals)},
+        }
+        (OUT_DIR / "villin_tp_summary.json").write_text(
+            json.dumps(villin_stats, indent=2) + "\n"
+        )
 
-    # Save Villin summary metrics for manuscript text
-    villin_stats = {
-        "n_res": model.structure.n_res,
-        "tm_exp_K": 361.0,
-        "eps_cal_J_mol": round(eps_cal * 1000.0, 2),
-        "barrier_kj": round(met_tm.barrier_kj, 2),
-        "barrier_kt": round(met_tm.barrier_kt, 2),
-        "n_paths": tp.n_paths,
-        "mean_t_tp": round(float(np.mean(tp.tp_times)), 2),
-        "median_t_tp": round(float(np.median(tp.tp_times)), 2),
-        "mechanisms": {k: round(v, 3) for k, v in tp.mechanism_fractions.items()},
-    }
-    (OUT_DIR / "villin_tp_summary.json").write_text(
-        json.dumps(villin_stats, indent=2) + "\n"
-    )
+    n_res = model.structure.n_res
 
-    # Compose 1x4 horizontal figure: A (VMD + 2D FES), B (P(t_TP)), C (Mechanisms), D (P_i(t/t_TP) + SS sidebar)
-    fig = plt.figure(figsize=(9.8, 2.85))
+    # Vertical layout: 2x2 top + 1 full-width panel on bottom
+    fig = plt.figure(figsize=(5.6, 6.8))
     gs = gridspec.GridSpec(
-        1,
-        4,
+        3,
+        2,
         figure=fig,
-        width_ratios=[1.08, 0.92, 0.95, 1.32],
-        wspace=0.44,
-        left=0.055,
-        right=0.925,
-        top=0.87,
-        bottom=0.18,
+        height_ratios=[0.95, 1.0, 1.18],
+        hspace=0.40,
+        wspace=0.35,
+        left=0.125,
+        right=0.835,
+        top=0.955,
+        bottom=0.075,
     )
 
-    # Panel A: 2D FES with VMD cartoon inset
+    # --- (A) Nice VMD/Tachyon cartoon of Villin HP35 ---
     ax_a = fig.add_subplot(gs[0, 0])
-    fes2d = res_2d.fes_2d
-    n_n, n_c = fes2d.shape[0] - 1, fes2d.shape[1] - 1
-    im_a = ax_a.imshow(
-        fes2d.T,
-        origin="lower",
-        aspect="auto",
-        extent=[0, n_n, 0, n_c],
-        cmap="viridis_r",
-        vmin=0.0,
-        vmax=20.0,
-    )
-    ax_a.set_xlabel(r"$n_N$ (N-term. res.)")
-    ax_a.set_ylabel(r"$n_C$ (C-term. res.)")
-    ax_a.set_title("A  HP35 2D FES (361 K)", loc="left", fontsize=8.5, fontweight="bold")
-    cb_a = fig.colorbar(im_a, ax=ax_a, shrink=0.85, pad=0.03)
-    cb_a.ax.set_title(r"$F$", fontsize=7.5, pad=2)
-    cb_a.ax.tick_params(labelsize=7.0)
+    ax_a.imshow(imread(villin_png))
+    ax_a.axis("off")
+    ax_a.set_title("A  Villin HP35 (2F4K)", loc="left", fontsize=10.2, fontweight="bold", pad=4)
 
-    # Small VMD cartoon inset in lower-right corner of 2D FES
-    ax_in = ax_a.inset_axes([0.48, 0.04, 0.48, 0.46])
-    ax_in.imshow(imread(villin_png))
-    ax_in.set_xticks([])
-    ax_in.set_yticks([])
-    for sp in ax_in.spines.values():
-        sp.set_edgecolor("white")
-        sp.set_linewidth(1.0)
-
-    # Panel B: P(t_TP)
+    # --- (B) Representative KMC folding time series ---
     ax_b = fig.add_subplot(gs[0, 1])
-    times = tp.tp_times
-    t_hi = float(np.percentile(times, 98.5))
-    bins = np.linspace(0.0, max(t_hi, 1e-9), 22)
-    hist, edges = np.histogram(times, bins=bins, density=True)
-    centers = 0.5 * (edges[:-1] + edges[1:])
-    ax_b.plot(centers, hist, color="#1F2C75", lw=1.6)
-    ax_b.fill_between(centers, 0, hist, color="#1F2C75", alpha=0.14)
-    ax_b.set_xlim(0.0, t_hi)
-    ax_b.set_ylim(bottom=0.0)
-    ax_b.set_xlabel(r"$t_{\mathrm{TP}}$ ($1/k_0$)")
-    ax_b.set_ylabel(r"$P(t_{\mathrm{TP}})$")
+    n_show = len(traj_time)
+    t_seg = traj_time[:n_show]
+    q_seg = traj_rc[:n_show] / float(n_res)
+    ax_b.plot(t_seg, q_seg, color="#1F2C75", lw=0.6)
+    ax_b.axhline(rc_u / float(n_res), color="#C0392B", ls="--", lw=1.0, label=r"$n_U/N$")
+    ax_b.axhline(rc_f / float(n_res), color="#1F77B4", ls="--", lw=1.0, label=r"$n_F/N$")
+    ax_b.set_xlim(t_seg[0], t_seg[-1])
+    ax_b.set_ylim(-0.02, 1.05)
+    ax_b.set_xlabel(r"Time ($1/k_0$)")
+    ax_b.set_ylabel(r"Nativeness ($n/N$)")
     ax_b.spines["top"].set_visible(False)
     ax_b.spines["right"].set_visible(False)
-    ax_b.set_title(
-        f"B  TP time ($N_{{\\mathrm{{TP}}}}={tp.n_paths}$)",
-        loc="left",
-        fontsize=8.5,
-        fontweight="bold",
-    )
+    ax_b.set_title("B  KMC trajectory (361 K)", loc="left", fontsize=10.2, fontweight="bold", pad=4)
 
-    # Panel C: Order of helix formation
-    ax_c = fig.add_subplot(gs[0, 2])
-    labels = list(tp.mechanism_fractions.keys())
-    fracs = [tp.mechanism_fractions[k] for k in labels]
-    x = np.arange(len(labels))
-    ax_c.bar(x, fracs, width=0.58, color="#C0392B", edgecolor="none")
-    ax_c.set_xticks(x)
-    ax_c.set_xticklabels(labels, fontsize=7.5)
-    ax_c.set_ylim(0.0, max(0.55, max(fracs) * 1.15))
-    ax_c.set_xlabel("Helix formation order")
-    ax_c.set_ylabel("Fraction of TPs")
+    # --- (C) P(t_TP) ---
+    ax_c = fig.add_subplot(gs[1, 0])
+    t_hi = float(np.percentile(tp_times, 98.5))
+    bins = np.linspace(0.0, max(t_hi, 1e-9), 26)
+    hist, edges = np.histogram(tp_times, bins=bins, density=True)
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    ax_c.plot(centers, hist, color="#1F2C75", lw=1.7)
+    ax_c.fill_between(centers, 0, hist, color="#1F2C75", alpha=0.14)
+    ax_c.set_xlim(0.0, t_hi)
+    ax_c.set_ylim(bottom=0.0)
+    ax_c.set_xlabel(r"$t_{\mathrm{TP}}$ ($1/k_0$)")
+    ax_c.set_ylabel(r"$P(t_{\mathrm{TP}})$")
     ax_c.spines["top"].set_visible(False)
     ax_c.spines["right"].set_visible(False)
-    ax_c.set_title("C  Folding mechanisms", loc="left", fontsize=8.5, fontweight="bold")
+    ax_c.set_title(
+        f"C  TP time ($N_{{\\mathrm{{TP}}}}={n_paths}$)",
+        loc="left",
+        fontsize=10.2,
+        fontweight="bold",
+        pad=4,
+    )
 
-    # Panel D: Time-rescaled residue folding profile P_i(t/t_TP) with U baseline & SS sidebar
-    ax_d = fig.add_subplot(gs[0, 3])
-    n_res, n_bins = tp.tp_profile.shape
+    # --- (D) Fraction of TPs by helix formation order ---
+    ax_d = fig.add_subplot(gs[1, 1])
+    x = np.arange(len(mech_keys))
+    ax_d.bar(x, mech_vals, width=0.58, color="#C0392B", edgecolor="none")
+    ax_d.set_xticks(x)
+    ax_d.set_xticklabels(mech_keys, fontsize=8.8)
+    ax_d.set_ylim(0.0, max(0.50, max(mech_vals) * 1.15))
+    ax_d.set_xlabel("Helix formation order")
+    ax_d.set_ylabel("Fraction of TPs")
+    ax_d.spines["top"].set_visible(False)
+    ax_d.spines["right"].set_visible(False)
+    ax_d.set_title("D  Folding mechanisms", loc="left", fontsize=10.2, fontweight="bold", pad=4)
+
+    # --- (E) Full-width time-rescaled residue folding profile + VMD SS sidebar ---
+    ax_e = fig.add_subplot(gs[2, :])
+    n_bins = tp_profile.shape[1]
     n_pre = max(6, n_bins // 5)
-    pre_block = np.repeat(tp.pre_tp_profile[:, np.newaxis], n_pre, axis=1)
-    combined = np.hstack([pre_block, tp.tp_profile])
+    pre_block = np.repeat(pre_tp_profile[:, np.newaxis], n_pre, axis=1)
+    combined = np.hstack([pre_block, tp_profile])
     x_min = -n_pre / n_bins
-    im_d = ax_d.imshow(
+    im_e = ax_e.imshow(
         combined,
         origin="lower",
         aspect="auto",
@@ -427,24 +465,24 @@ def build_villin_tp_fig2() -> None:
         vmax=1.0,
         interpolation="nearest",
     )
-    ax_d.axvline(0.0, color="white", ls="--", lw=0.9)
+    ax_e.axvline(0.0, color="white", ls="--", lw=1.0)
     for elem in elems:
-        ax_d.axhline(elem.start + 0.5, color="white", ls="--", lw=0.75)
-        ax_d.axhline(elem.end + 1.5, color="white", ls="--", lw=0.75)
-    ax_d.set_xlim(x_min, 1.0)
-    ax_d.set_ylim(0.5, n_res + 0.5)
-    ax_d.set_xticks([x_min * 0.5, 0.0, 0.5, 1.0])
-    ax_d.set_xticklabels(["U", "0", "0.5", "1"])
-    ax_d.set_xlabel(r"Rescaled TP time ($t/t_{\mathrm{TP}}$)")
-    ax_d.set_ylabel("Residue")
-    ax_d.set_title("D  TP residue profile", loc="left", fontsize=8.5, fontweight="bold")
+        ax_e.axhline(elem.start + 0.5, color="white", ls="--", lw=0.85)
+        ax_e.axhline(elem.end + 1.5, color="white", ls="--", lw=0.85)
+    ax_e.set_xlim(x_min, 1.0)
+    ax_e.set_ylim(0.5, n_res + 0.5)
+    ax_e.set_xticks([x_min * 0.5, 0.0, 0.5, 1.0])
+    ax_e.set_xticklabels(["U", "0", "0.5", "1"])
+    ax_e.set_xlabel(r"Fraction of transition path ($t / t_{\mathrm{TP}}$)")
+    ax_e.set_ylabel("Residue number")
+    ax_e.set_title("E  Residue folding along transition paths", loc="left", fontsize=10.2, fontweight="bold", pad=4)
 
     # VMD-colored helix sidebar
-    ax_ss = ax_d.inset_axes([1.02, 0.0, 0.09, 1.0], transform=ax_d.transAxes)
+    ax_ss = ax_e.inset_axes([1.02, 0.0, 0.055, 1.0], transform=ax_e.transAxes)
     ax_ss.set_xlim(0.0, 1.0)
     ax_ss.set_ylim(0.5, n_res + 0.5)
     ax_ss.axis("off")
-    ax_ss.plot([0.5, 0.5], [1.0, float(n_res)], color="0.7", lw=1.0, zorder=1)
+    ax_ss.plot([0.5, 0.5], [1.0, float(n_res)], color="0.7", lw=1.1, zorder=1)
     for elem in elems:
         y0 = elem.start + 0.65
         y1 = elem.end + 1.35
@@ -455,7 +493,7 @@ def build_villin_tp_fig2() -> None:
             boxstyle="round,pad=0.0,rounding_size=0.22",
             facecolor="#8E44AD",
             edgecolor="#4A235A",
-            lw=0.75,
+            lw=0.8,
             zorder=3,
         )
         ax_ss.add_patch(patch)
@@ -466,25 +504,25 @@ def build_villin_tp_fig2() -> None:
             color="white",
             ha="center",
             va="center",
-            fontsize=7.0,
+            fontsize=8.2,
             fontweight="bold",
             zorder=4,
         )
-    ax_ss.set_title("SS", fontsize=7.2, pad=2)
+    ax_ss.set_title("SS", fontsize=8.5, pad=3)
 
-    cax = ax_d.inset_axes([1.16, 0.04, 0.055, 0.92], transform=ax_d.transAxes)
-    cb_d = fig.colorbar(im_d, cax=cax)
-    cb_d.set_ticks([0.1, 0.5, 0.9])
-    cb_d.ax.tick_params(labelsize=7.0)
-    cb_d.ax.set_title(r"$P_i$", fontsize=7.5, pad=2)
+    cax = ax_e.inset_axes([1.105, 0.04, 0.035, 0.92], transform=ax_e.transAxes)
+    cb_e = fig.colorbar(im_e, cax=cax)
+    cb_e.set_ticks([0.1, 0.5, 0.9])
+    cb_e.ax.tick_params(labelsize=8.5)
+    cb_e.ax.set_title(r"$P_i$", fontsize=9.0, pad=3)
 
     for dest in (OUT_DIR, MANUSCRIPT_FIG_DIR):
         fig.savefig(dest / "fig2_villin_tp_mechanisms.pdf")
         fig.savefig(dest / "fig2_villin_tp_mechanisms.png", dpi=300)
     plt.close(fig)
-    print("Saved fig2_villin_tp_mechanisms.pdf/.png")
+    print("Saved vertical 2x2+1 fig2_villin_tp_mechanisms.pdf/.png")
 
 
 if __name__ == "__main__":
     build_unified_fig1()
-    build_villin_tp_fig2()
+    build_villin_tp_fig2(force_rerun=False)
