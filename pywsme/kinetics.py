@@ -138,32 +138,95 @@ def _extract_islands(state: np.ndarray) -> List[Tuple[int, int]]:
     return islands
 
 
-def _state_log_weight(
+def _flip_islands_fast(
+    islands: List[Tuple[int, int]], pos: int, old_val: int
+) -> Optional[List[Tuple[int, int]]]:
+    """Update the list of <=2 native islands in O(1) when flipping ``pos``.
+
+    Returns ``None`` if the flip would create 3 islands (illegal in SSA+DSA).
+    """
+    n_isl = len(islands)
+    if old_val == 0:
+        # 0 -> 1: extend, merge, or create a new island
+        if n_isl == 0:
+            return [(pos, pos)]
+        if n_isl == 1:
+            a, b = islands[0]
+            if pos == a - 1:
+                return [(pos, b)]
+            if pos == b + 1:
+                return [(a, pos)]
+            if pos < a - 1:
+                return [(pos, pos), (a, b)]
+            return [(a, b), (pos, pos)]
+        # n_isl == 2
+        (a1, b1), (a2, b2) = islands[0], islands[1]
+        if pos == b1 + 1 and pos == a2 - 1:
+            return [(a1, b2)]
+        if pos == a1 - 1:
+            return [(pos, b1), (a2, b2)]
+        if pos == b1 + 1:
+            return [(a1, pos), (a2, b2)]
+        if pos == a2 - 1:
+            return [(a1, b1), (pos, b2)]
+        if pos == b2 + 1:
+            return [(a1, b1), (a2, pos)]
+        return None  # Would create a 3rd island
+
+    # old_val == 1: 1 -> 0: shrink, delete, or split an island
+    if n_isl == 1:
+        a, b = islands[0]
+        if a == b:
+            return []
+        if pos == a:
+            return [(a + 1, b)]
+        if pos == b:
+            return [(a, b - 1)]
+        return [(a, pos - 1), (pos + 1, b)]
+
+    # n_isl == 2
+    (a1, b1), (a2, b2) = islands[0], islands[1]
+    if pos <= b1:
+        if a1 == b1:
+            return [(a2, b2)]
+        if pos == a1:
+            return [(a1 + 1, b1), (a2, b2)]
+        if pos == b1:
+            return [(a1, b1 - 1), (a2, b2)]
+        return None  # Splitting one of 2 islands creates 3 islands
+    if a2 == b2:
+        return [(a1, b1)]
+    if pos == a2:
+        return [(a1, b1), (a2 + 1, b2)]
+    if pos == b2:
+        return [(a1, b1), (a2, b2 - 1)]
+    return None  # Splitting one of 2 islands creates 3 islands
+
+
+def _state_log_weight_fast(
     islands: List[Tuple[int, int]],
     loop_closed: bool,
-    pref_e: np.ndarray,
-    pref_s: np.ndarray,
-    pref_res: np.ndarray,
-    RT: float,
+    pe: list,
+    ps: list,
+    pr: list,
+    inv_RT: float,
     log_zvalc: float,
 ) -> float:
     if not islands:
         return 0.0
     if len(islands) == 1:
         a, b = islands[0]
-        e = float(_rect_sum(pref_e, a, b, a, b))
-        s = float(pref_s[b + 1] - pref_s[a])
-        return -e / RT + s
+        b1 = b + 1
+        e = pe[b1][b1] - pe[a][b1] - pe[b1][a] + pe[a][a]
+        return -e * inv_RT + (ps[b1] - ps[a])
     (a1, b1), (a2, b2) = islands[0], islands[1]
-    e1 = float(_rect_sum(pref_e, a1, b1, a1, b1))
-    e2 = float(_rect_sum(pref_e, a2, b2, a2, b2))
-    s1 = float(pref_s[b1 + 1] - pref_s[a1])
-    s2 = float(pref_s[b2 + 1] - pref_s[a2])
-    lw = -(e1 + e2) / RT + s1 + s2
+    b1p, b2p = b1 + 1, b2 + 1
+    e1 = pe[b1p][b1p] - pe[a1][b1p] - pe[b1p][a1] + pe[a1][a1]
+    e2 = pe[b2p][b2p] - pe[a2][b2p] - pe[b2p][a2] + pe[a2][a2]
+    lw = -(e1 + e2) * inv_RT + (ps[b1p] - ps[a1]) + (ps[b2p] - ps[a2])
     if loop_closed:
-        e_inter = float(_rect_sum(pref_e, a1, b1, a2, b2))
-        loop_res = int(pref_res[a2] - pref_res[b1 + 1])
-        lw += -e_inter / RT + loop_res * log_zvalc
+        e_inter = pe[b1p][b2p] - pe[a1][b2p] - pe[b1p][a2] + pe[a1][a2]
+        lw += -e_inter * inv_RT + (pr[a2] - pr[b1p]) * log_zvalc
     return lw
 
 
@@ -229,16 +292,19 @@ def simulate_transition_paths(
         else model.contact_map.sr_contacts
     )
     emap = model._screened_elec_matrix(T, level=level)
-    pref_e = _build_prefix_2d(eps)
-    pref_c = _build_prefix_2d(cmap)
-    pref_el = _build_prefix_2d(np.abs(emap))
-    pref_s = np.concatenate(([0.0], np.cumsum(log_z_unit)))
-    pref_res = np.concatenate(([0], np.cumsum(unit_res_counts)))
+    pe = _build_prefix_2d(eps).tolist()
+    pc = _build_prefix_2d(cmap).tolist()
+    pel = _build_prefix_2d(np.abs(emap)).tolist()
+    ps = np.concatenate(([0.0], np.cumsum(log_z_unit))).tolist()
+    pr = np.concatenate(([0], np.cumsum(unit_res_counts))).tolist()
+    inv_RT = 1.0 / RT
     log_zvalc = (p.delta_s + p.delta_delta_s) / p.gas_constant
 
     rng = np.random.default_rng(seed)
+    from math import exp as exp_fn
 
     state = np.zeros(N, dtype=np.int8)
+    state_list = [0] * N
     islands: List[Tuple[int, int]] = []
     loop_closed = False
     curr_lw = 0.0
@@ -263,14 +329,12 @@ def simulate_transition_paths(
 
         neigh_moves = []
         neigh_rates = []
+        total_rate = 0.0
 
         for pos in range(N):
-            old_val = state[pos]
-            state[pos] = 1 - old_val
-            new_islands = _extract_islands(state)
-            state[pos] = old_val
-
-            if len(new_islands) > 2:
+            old_val = state_list[pos]
+            new_islands = _flip_islands_fast(islands, pos, old_val)
+            if new_islands is None:
                 continue
 
             new_loop = loop_closed
@@ -278,39 +342,41 @@ def simulate_transition_paths(
                 new_loop = False
             elif new_loop:
                 (a1, b1), (a2, b2) = new_islands[0], new_islands[1]
+                b1p, b2p = b1 + 1, b2 + 1
                 has_inter = (
-                    _rect_sum(pref_c, a1, b1, a2, b2) != 0.0
-                    or _rect_sum(pref_el, a1, b1, a2, b2) != 0.0
+                    (pc[b1p][b2p] - pc[a1][b2p] - pc[b1p][a2] + pc[a1][a2]) != 0.0
+                    or (pel[b1p][b2p] - pel[a1][b2p] - pel[b1p][a2] + pel[a1][a2]) != 0.0
                 )
                 if not has_inter:
                     new_loop = False
 
-            new_lw = _state_log_weight(
-                new_islands, new_loop, pref_e, pref_s, pref_res, RT, log_zvalc
+            new_lw = _state_log_weight_fast(
+                new_islands, new_loop, pe, ps, pr, inv_RT, log_zvalc
             )
             dlw = new_lw - curr_lw
-            rate = 1.0 if dlw >= 0.0 else float(np.exp(dlw))
+            rate = 1.0 if dlw >= 0.0 else exp_fn(dlw)
             neigh_moves.append((pos, new_islands, new_loop, new_lw))
             neigh_rates.append(rate)
+            total_rate += rate
 
         if len(islands) == 2:
             (a1, b1), (a2, b2) = islands[0], islands[1]
+            b1p, b2p = b1 + 1, b2 + 1
             has_inter = (
-                _rect_sum(pref_c, a1, b1, a2, b2) != 0.0
-                or _rect_sum(pref_el, a1, b1, a2, b2) != 0.0
+                (pc[b1p][b2p] - pc[a1][b2p] - pc[b1p][a2] + pc[a1][a2]) != 0.0
+                or (pel[b1p][b2p] - pel[a1][b2p] - pel[b1p][a2] + pel[a1][a2]) != 0.0
             )
             if has_inter:
                 new_loop = not loop_closed
-                new_lw = _state_log_weight(
-                    islands, new_loop, pref_e, pref_s, pref_res, RT, log_zvalc
+                new_lw = _state_log_weight_fast(
+                    islands, new_loop, pe, ps, pr, inv_RT, log_zvalc
                 )
                 dlw = new_lw - curr_lw
-                rate = 1.0 if dlw >= 0.0 else float(np.exp(dlw))
+                rate = 1.0 if dlw >= 0.0 else exp_fn(dlw)
                 neigh_moves.append((-1, islands, new_loop, new_lw))
                 neigh_rates.append(rate)
+                total_rate += rate
 
-        rates_arr = np.asarray(neigh_rates, dtype=np.float64)
-        total_rate = float(rates_arr.sum())
         dt = float(rng.exponential(1.0 / total_rate)) / k_scale
 
         if curr_rc <= rc_unfolded:
@@ -322,13 +388,20 @@ def simulate_transition_paths(
             tp_dts.append(dt)
 
         u = rng.random() * total_rate
-        chosen = min(
-            int(np.searchsorted(np.cumsum(rates_arr), u)), len(neigh_moves) - 1
-        )
+        acc_r = 0.0
+        chosen = len(neigh_moves) - 1
+        for idx_m, r_m in enumerate(neigh_rates):
+            acc_r += r_m
+            if acc_r >= u:
+                chosen = idx_m
+                break
+
         move_pos, new_islands, new_loop, new_lw = neigh_moves[chosen]
         if move_pos >= 0:
-            state[move_pos] = 1 - state[move_pos]
-            curr_rc += 1 if state[move_pos] == 1 else -1
+            nv = 1 - state_list[move_pos]
+            state_list[move_pos] = nv
+            state[move_pos] = nv
+            curr_rc += 1 if nv == 1 else -1
         islands = new_islands
         loop_closed = new_loop
         curr_lw = new_lw

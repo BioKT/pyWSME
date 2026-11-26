@@ -359,8 +359,8 @@ plt.show()
 tp = villin.simulate_transition_paths(
     level="residue",
     temperature=361.0,
-    n_paths=150,
-    max_steps=150_000,
+    n_paths=500,
+    max_steps=2_000_000,
     rc_unfolded=max(5, met_tm.rc_unfolded),
     rc_folded=min(29, met_tm.rc_folded),
     elements=elems,

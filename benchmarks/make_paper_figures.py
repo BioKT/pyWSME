@@ -299,8 +299,8 @@ def build_villin_tp_fig2() -> None:
     tp = model.simulate_transition_paths(
         level="residue",
         temperature=361.0,
-        n_paths=200,
-        max_steps=180_000,
+        n_paths=1000,
+        max_steps=4_000_000,
         rc_unfolded=max(5, met_tm.rc_unfolded),
         rc_folded=min(29, met_tm.rc_folded),
         elements=elems,
