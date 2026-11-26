@@ -29,7 +29,38 @@ class SecondaryStructureElement:
 
 @dataclass
 class TransitionPathResult:
-    """Results from Gillespie transition-path sampling on the WSME landscape."""
+    """Results from Gillespie transition-path sampling on the WSME landscape.
+
+    Attributes
+    ----------
+    temperature : float
+        Simulation temperature in Kelvin.
+    n_paths : int
+        Number of folding transition paths collected.
+    rc_unfolded : int
+        Unfolded-state reaction coordinate boundary :math:`n_U`.
+    rc_folded : int
+        Folded-state reaction coordinate boundary :math:`n_F`.
+    tp_times : np.ndarray
+        Transition-path durations :math:`t_{\\mathrm{TP}}`.
+    elements : list of SecondaryStructureElement
+        Secondary-structure elements tracked for formation order.
+    mechanism_counts : dict of str to int
+        Transition-path counts per secondary-structure formation order.
+    mechanism_fractions : dict of str to float
+        Normalized fraction of transition paths per formation order.
+    rescaled_time : np.ndarray
+        Bin centers along rescaled transition-path time in ``[0, 1]``.
+    tp_profile : np.ndarray
+        Average residue native probability along rescaled transition-path
+        time, shape ``(n_res, n_bins)``.
+    pre_tp_profile : np.ndarray
+        Unfolded-basin residue native probability baseline, shape ``(n_res,)``.
+    time_unit : str
+        Time unit label (``"a.u. (1/k0)"`` or ``"us"``).
+    n_units : int
+        Total number of folding units (residues or blocks).
+    """
 
     temperature: float
     n_paths: int
@@ -44,6 +75,18 @@ class TransitionPathResult:
     pre_tp_profile: np.ndarray
     time_unit: str
     n_units: int = 1
+
+    def plot_summary(self, **kwargs):
+        """Plot the 3-panel transition-path summary figure.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            Generated 3-panel figure.
+        """
+        from .plotting import plot_transition_paths
+
+        return plot_transition_paths(self, **kwargs)
 
 
 def detect_ss_elements(
