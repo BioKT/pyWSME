@@ -48,7 +48,37 @@ COULOMB_KJ_A = 332.0 * 4.184
 
 @dataclass
 class ProteinStructure:
-    """Heavy-atom protein structure representation for WSME calculations."""
+    """Heavy-atom protein structure representation for WSME calculations.
+
+    Encapsulates parsed atomic coordinates, residue metadata, pH-dependent
+    partial charges, and per-residue B-factors (or AlphaFold2 pLDDT scores).
+
+    Attributes
+    ----------
+    atom_names : np.ndarray
+        Stripped PDB/mmCIF atom names, shape ``(n_atoms,)``.
+    res_indices : np.ndarray
+        Contiguous 0-based residue index for each heavy atom, shape ``(n_atoms,)``.
+    res_numbers : np.ndarray
+        Original PDB/mmCIF residue sequence numbers, shape ``(n_res,)``.
+    res_names : np.ndarray
+        Standard 3-letter amino acid names, shape ``(n_res,)``.
+    sequence : str
+        1-letter amino acid sequence of length ``n_res``.
+    coords : np.ndarray
+        Heavy-atom Cartesian coordinates in Angstroms, shape ``(n_atoms, 3)``.
+    charges : np.ndarray
+        Partial atomic charges assigned at the chosen solution pH, shape ``(n_atoms,)``.
+    bfactors : np.ndarray
+        Per-residue mean B-factor (or AlphaFold2 pLDDT), shape ``(n_res,)``.
+
+    Examples
+    --------
+    >>> from pywsme import ProteinStructure
+    >>> struct = ProteinStructure.from_file("tests/data/CI2.pdb", pH=7.0)
+    >>> struct.n_res
+    65
+    """
 
     atom_names: np.ndarray
     res_indices: np.ndarray
@@ -59,20 +89,80 @@ class ProteinStructure:
     charges: np.ndarray
     bfactors: np.ndarray
 
+    @classmethod
+    def from_file(
+        cls,
+        path: str | Path,
+        *,
+        chain: Optional[str] = None,
+        res_range: Optional[Tuple[int, int]] = None,
+        pH: float = 7.0,
+    ) -> "ProteinStructure":
+        """Load a heavy-atom structure from a PDB or mmCIF file.
+
+        Parameters
+        ----------
+        path : str or Path
+            Path to a ``.pdb``, ``.cif``, or ``.mmcif`` structure file.
+        chain : str, optional
+            Chain identifier to extract. If ``None``, reads the first chain.
+        res_range : tuple of (int, int), optional
+            Inclusive ``(start, stop)`` residue sequence numbers to retain.
+        pH : float, default=7.0
+            Solution pH for side-chain charge assignment (histidine protonated
+            when ``pH <= 5.5``).
+
+        Returns
+        -------
+        ProteinStructure
+            Parsed heavy-atom structure container.
+        """
+        return parse_structure(path, chain=chain, res_range=res_range, pH=pH)
+
     @property
     def n_res(self) -> int:
-        """Number of residues in the structure."""
+        """int : Number of residues in the structure."""
         return len(self.res_numbers)
 
     @property
     def n_atoms(self) -> int:
-        """Number of heavy atoms in the structure."""
+        """int : Number of heavy atoms in the structure."""
         return len(self.atom_names)
 
 
 @dataclass
 class ContactMap:
-    """Short-range van der Waals contact map and electrostatic interaction table."""
+    """Short-range van der Waals contact map and Debye-Huckel electrostatic table.
+
+    Stores both single-residue (non-block) and coarse-grained block interaction
+    matrices so any WSME solver can operate at either resolution without
+    recomputing heavy-atom distances.
+
+    Attributes
+    ----------
+    sr_contacts : np.ndarray
+        Upper-triangular residue-level heavy-atom contact count matrix,
+        shape ``(n_res, n_res)``.
+    elec_pairs : np.ndarray
+        Electrostatic interaction table of shape ``(n_pairs, 5)`` with columns
+        ``[res_i, res_j, dist_A, seq_sep, unscreened_energy_kJ_mol]``.
+    block_contacts : np.ndarray
+        Upper-triangular block-level heavy-atom contact count matrix,
+        shape ``(n_blocks, n_blocks)``.
+    block_elec_pairs : np.ndarray
+        Electrostatic table mapped to 0-based block indices, shape ``(n_pairs, 5)``.
+    block_ids : np.ndarray
+        0-based block index assigned to each residue, shape ``(n_res,)``.
+    block_sizes : np.ndarray
+        Exact number of residues contained in each block, shape ``(n_blocks,)``.
+    block_size : int
+        Target block size parameter used for coarse-graining.
+    ss_mask : np.ndarray
+        Binary secondary-structure mask (1 for H/E/G, 0 for coil/turn),
+        shape ``(n_res,)``.
+    ss_codes : np.ndarray, optional
+        1-character STRIDE/DSSP secondary-structure code per residue.
+    """
 
     sr_contacts: np.ndarray
     elec_pairs: np.ndarray
@@ -86,13 +176,33 @@ class ContactMap:
 
     @property
     def n_res(self) -> int:
-        """Number of residues."""
+        """int : Number of residues."""
         return self.sr_contacts.shape[0]
 
     @property
     def n_blocks(self) -> int:
-        """Number of coarse-grained blocks."""
+        """int : Number of coarse-grained blocks."""
         return self.block_contacts.shape[0]
+
+    def plot(self, level: str = "residue", **kwargs):
+        """Plot the heavy-atom van der Waals contact map.
+
+        Parameters
+        ----------
+        level : {"residue", "block"}, default="residue"
+            Resolution of the contact map to display.
+        **kwargs
+            Additional keyword arguments forwarded to
+            :func:`pywsme.plotting.plot_contact_map`.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            Generated contact-map figure.
+        """
+        from .plotting import plot_contact_map
+
+        return plot_contact_map(self, level=level, **kwargs)
 
 
 def _finalize_structure(

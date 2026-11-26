@@ -43,9 +43,41 @@ VALID_LEVELS = ("residue", "block")
 
 @dataclass
 class WSMEParameters:
-    """Thermodynamic parameters for the WSME model.
+    """Thermodynamic parameters for the WSME statistical-mechanical model.
 
-    Defaults match Gopi et al. (2019) / Naganathan ``FesCalc_Block.m``.
+    Default values follow Gopi et al. (2019) and Naganathan's
+    ``FesCalc_Block.m`` parameterization.
+
+    Attributes
+    ----------
+    vdw_energy : float, default=-0.098
+        van der Waals interaction energy per native heavy-atom contact
+        in kJ/mol at ``t_ref``.
+    delta_s : float, default=-0.0145
+        Configurational entropy penalty per structured helical or strand
+        residue in kJ/(mol*K).
+    delta_delta_s : float, default=-0.0060606
+        Excess entropic penalty for glycine and coil/turn residues in
+        kJ/(mol*K).
+    delta_cp : float, default=-0.0003579
+        Heat capacity change per native heavy-atom contact in kJ/(mol*K).
+    t_ref : float, default=385.0
+        Reference temperature for heat-capacity scaling in Kelvin.
+    temperature : float, default=310.0
+        Default simulation temperature in Kelvin.
+    ionic_strength : float, default=0.1
+        Solution ionic strength for Debye-Huckel screening in mol/L (M).
+    dielectric : float, default=29.0
+        Effective dielectric constant (29 for water-soluble proteins,
+        4 for membrane proteins).
+    gas_constant : float, default=0.008314
+        Ideal gas constant :math:`R` in kJ/(mol*K).
+
+    References
+    ----------
+    .. [1] Gopi, S., Aranganathan, A., & Naganathan, A. N. (2019).
+       Thermodynamics and folding landscapes of large proteins from a
+       statistical mechanical model. *Curr. Res. Struct. Biol.*, 1, 6-12.
     """
 
     vdw_energy: float = -0.098
@@ -59,7 +91,18 @@ class WSMEParameters:
     gas_constant: float = 0.008314
 
     def effective_contact_energy(self, temperature: Optional[float] = None) -> float:
-        """Return temperature-dependent effective energy per native contact (kJ/mol)."""
+        """Return temperature-dependent effective energy per native contact (kJ/mol).
+
+        Parameters
+        ----------
+        temperature : float, optional
+            Temperature in Kelvin. Defaults to ``self.temperature``.
+
+        Returns
+        -------
+        float
+            Effective free energy per heavy-atom contact in kJ/mol.
+        """
         T = self.temperature if temperature is None else float(temperature)
         return (
             self.vdw_energy
@@ -70,7 +113,46 @@ class WSMEParameters:
 
 @dataclass
 class WSMEResult:
-    """Container for WSME folding landscape and mechanism predictions."""
+    """Container for WSME folding landscape and mechanism predictions.
+
+    Provides object-oriented analysis and plotting methods (``.analyze()``,
+    ``.kramers_rate()``, ``.plot_fes()``, ``.plot_fes_2d()``,
+    ``.plot_pathway()``) directly on the solved ensemble.
+
+    Attributes
+    ----------
+    method : {"ssa", "dsa", "dsawl", "exact"}
+        Solver identifier.
+    level : {"residue", "block"}
+        Resolution at which the ensemble was solved.
+    block_size : int
+        Target block size (1 for residue-level calculations).
+    n_units : int
+        Number of folding units (:math:`N_{\\mathrm{res}}` or
+        :math:`N_{\\mathrm{blocks}}`).
+    temperature : float
+        Temperature in Kelvin.
+    log_z : float
+        Natural logarithm of the total partition function :math:`\\ln Z`.
+    rc : np.ndarray
+        Integer reaction coordinate values :math:`n \\in \\{0, \\dots, N\\}`.
+    rc_fraction : np.ndarray
+        Fractional nativeness :math:`n / N \\in [0, 1]`.
+    fes_1d : np.ndarray
+        1D free-energy profile :math:`F(n)` in kJ/mol shifted so ``min = 0``.
+    residue_prob : np.ndarray
+        Equilibrium native probability per residue, shape ``(n_res,)``.
+    folding_pathway : np.ndarray, optional
+        Residue native probability along the reaction coordinate
+        :math:`p_i(n)`, shape ``(n_res, len(rc))``.
+    fes_2d : np.ndarray, optional
+        2D free-energy surface :math:`F(n_N, n_C)` in kJ/mol.
+    approximation_stats : dict, optional
+        Microstate counts and partition-function fractions by approximation
+        class (unfolded, SSA, DSA, DSAw/L).
+    wall_time_s : float
+        Wall-clock solver runtime in seconds.
+    """
 
     method: str
     level: str
@@ -87,10 +169,112 @@ class WSMEResult:
     approximation_stats: Optional[Dict[str, float]] = None
     wall_time_s: float = 0.0
 
+    def analyze(self, gas_constant: float = 0.008314) -> "LandscapeMetrics":
+        """Extract two-state classification, barriers, and basin populations.
+
+        Parameters
+        ----------
+        gas_constant : float, default=0.008314
+            Ideal gas constant :math:`R` in kJ/(mol*K).
+
+        Returns
+        -------
+        LandscapeMetrics
+            Quantitative thermodynamic and barrier descriptors.
+        """
+        return analyze_landscape(self, gas_constant=gas_constant)
+
+    def kramers_rate(
+        self, d0: float = 2.0e8, gas_constant: float = 0.008314
+    ) -> float:
+        """Compute the 1D diffusive Kramers/Szabo folding rate :math:`\\ln k_f`.
+
+        Parameters
+        ----------
+        d0 : float, default=2.0e8
+            Effective diffusion prefactor :math:`D_0` in :math:`\\mathrm{s}^{-1}`.
+        gas_constant : float, default=0.008314
+            Ideal gas constant :math:`R` in kJ/(mol*K).
+
+        Returns
+        -------
+        float
+            Natural logarithm of the folding rate :math:`\\ln(k_f / \\mathrm{s}^{-1})`.
+        """
+        return kramers_log_folding_rate(self, d0=d0, gas_constant=gas_constant)
+
+    def plot_fes(self, **kwargs):
+        """Plot the 1D free-energy profile :math:`F(n/N)`.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            Generated 1D free-energy figure.
+        """
+        from .plotting import plot_fes_comparison
+
+        label = f"{self.method.upper()} ({self.level}, N={self.n_units})"
+        return plot_fes_comparison({label: self}, **kwargs)
+
+    def plot_fes_2d(self, **kwargs):
+        """Plot the 2D :math:`(n_N, n_C)` free-energy surface.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            Generated 2D free-energy surface figure.
+        """
+        from .plotting import plot_fes_2d
+
+        return plot_fes_2d(self, **kwargs)
+
+    def plot_pathway(self, **kwargs):
+        """Plot the residue-resolved folding probability map :math:`p_i(n/N)`.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            Generated pathway heatmap figure.
+        """
+        from .plotting import plot_folding_pathway
+
+        return plot_folding_pathway(self, **kwargs)
+
 
 @dataclass
 class LandscapeMetrics:
-    """Quantitative descriptors extracted from a 1D WSME free energy profile."""
+    """Quantitative descriptors extracted from a 1D WSME free-energy profile.
+
+    Attributes
+    ----------
+    temperature : float
+        Temperature in Kelvin.
+    is_two_state : bool
+        ``True`` if distinct unfolded/intermediate and folded minima separated
+        by an interior barrier were detected.
+    rc_unfolded : int
+        Reaction coordinate of the unfolded (or intermediate) minimum.
+    rc_ts : int
+        Reaction coordinate of the main transition-state barrier.
+    rc_folded : int
+        Reaction coordinate of the folded minimum.
+    barrier_kj : float
+        Symmetrized barrier height in kJ/mol.
+    barrier_kt : float
+        Symmetrized barrier height in units of :math:`RT`.
+    p_unfolded : float
+        Equilibrium population in the unfolded basin.
+    p_folded : float
+        Equilibrium population in the folded basin.
+    mean_nativeness : float
+        Equilibrium mean fractional nativeness :math:`\\langle n \\rangle / N`.
+    delta_g_uf_kj : float
+        Folding free energy :math:`\\Delta G_{U\\to F} = -RT\\ln(P_F/P_U)` in kJ/mol.
+    barrier_fold_kj : float
+        Directional folding barrier :math:`F(n^\\ddagger) - F(n_U)` in kJ/mol.
+    barrier_unfold_kj : float
+        Directional unfolding barrier :math:`F(n^\\ddagger) - F(n_F)` in kJ/mol.
+    """
 
     temperature: float
     is_two_state: bool
@@ -1330,3 +1514,25 @@ class WSMEModel:
             self.params.vdw_energy = eps_cal
             self.params.temperature = float(temperature)
         return eps_cal, res_cal, met_cal
+
+    def simulate_transition_paths(self, **kwargs):
+        """Sample folding transition paths via Gillespie KMC on this WSME model.
+
+        Convenience wrapper around :func:`pywsme.kinetics.simulate_transition_paths`.
+
+        Parameters
+        ----------
+        **kwargs
+            Keyword arguments forwarded to
+            :func:`pywsme.kinetics.simulate_transition_paths` (e.g., ``level``,
+            ``temperature``, ``n_paths``, ``max_steps``, ``seed``).
+
+        Returns
+        -------
+        TransitionPathResult
+            Transition-path time distribution, mechanism formation orders, and
+            time-rescaled residue folding profiles.
+        """
+        from .kinetics import simulate_transition_paths
+
+        return simulate_transition_paths(self, **kwargs)
