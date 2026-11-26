@@ -20,6 +20,7 @@ from .structure import (
 from .model import (
     VALID_METHODS,
     VALID_LEVELS,
+    CouplingResult,
     WSMEParameters,
     WSMEResult,
     LandscapeMetrics,
@@ -59,6 +60,7 @@ __all__ = [
     "build_blocks",
     "VALID_METHODS",
     "VALID_LEVELS",
+    "CouplingResult",
     "WSMEParameters",
     "WSMEResult",
     "LandscapeMetrics",

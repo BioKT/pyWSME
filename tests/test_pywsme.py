@@ -282,3 +282,110 @@ def test_thermal_denaturation_and_kinetics_and_cli(tmp_path):
     )
     assert rc == 0
     assert out_json.exists() and out_csv.exists()
+
+
+@pytest.mark.parametrize("block_size,level,include_unfolded", [
+    (1, "residue", True),
+    (1, "residue", False),
+    (2, "block", True),
+    (2, "block", False),
+])
+def test_coupling_matches_bruteforce(block_size, level, include_unfolded):
+    """Streaming 2D-diff coupling matrices must match explicit microstate enumeration."""
+    n_res = 8
+    struct, cmap = _make_synthetic_system(n_res=n_res, block_size=block_size, seed=11)
+    params = WSMEParameters(temperature=310.0)
+    model = WSMEModel(struct, cmap, params=params)
+    res = model.solve(
+        "dsawl",
+        level=level,
+        temperature=310.0,
+        include_unfolded=include_unfolded,
+        compute_coupling=True,
+    )
+    assert res.coupling is not None
+    c = res.coupling
+
+    RT = params.gas_constant * params.temperature
+    N, log_z_u, unit_res, unit_to_res, _ = model._unit_metadata(level)
+    eps = model._effective_energy_matrix(params.temperature, level=level)
+    cm = cmap.block_contacts if level == "block" else cmap.sr_contacts
+    log_zvalc = (params.delta_s + params.delta_delta_s) / params.gas_constant
+
+    states = []
+    weights = []
+    if include_unfolded:
+        states.append(np.zeros(N, dtype=int))
+        weights.append(1.0)
+    for i in range(N):
+        for e in range(i, N):
+            m = np.zeros(N, dtype=int)
+            m[i : e + 1] = 1
+            E = eps[i : e + 1, i : e + 1].sum()
+            S = log_z_u[i : e + 1].sum()
+            states.append(m)
+            weights.append(np.exp(-E / RT + S))
+    for i1 in range(N):
+        for e1 in range(i1, N - 2):
+            for j1 in range(e1 + 2, N):
+                for e2 in range(j1, N):
+                    m = np.zeros(N, dtype=int)
+                    m[i1 : e1 + 1] = 1
+                    m[j1 : e2 + 1] = 1
+                    E1 = eps[i1 : e1 + 1, i1 : e1 + 1].sum()
+                    E2 = eps[j1 : e2 + 1, j1 : e2 + 1].sum()
+                    S = log_z_u[i1 : e1 + 1].sum() + log_z_u[j1 : e2 + 1].sum()
+                    states.append(m)
+                    weights.append(np.exp(-(E1 + E2) / RT + S))
+                    if cm[i1 : e1 + 1, j1 : e2 + 1].sum() != 0.0:
+                        E_inter = eps[i1 : e1 + 1, j1 : e2 + 1].sum()
+                        loop_res = int(unit_res[e1 + 1 : j1].sum())
+                        states.append(m)
+                        weights.append(
+                            np.exp(-(E1 + E2 + E_inter) / RT + S + loop_res * log_zvalc)
+                        )
+
+    M = np.array(states, dtype=float)
+    w = np.array(weights, dtype=float)
+    w /= w.sum()
+
+    p11_bf = (M * w[:, None]).T @ M
+    p_f = M.T @ w
+    p10_bf = p_f[:, None] - p11_bf
+    p01_bf = p_f[None, :] - p11_bf
+    p00_bf = 1.0 - p_f[:, None] - p_f[None, :] + p11_bf
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        chi_p = RT * np.log(p11_bf / p01_bf)
+        chi_m = RT * np.log(p10_bf / p00_bf)
+        dgc_bf = RT * np.log((p00_bf * p11_bf) / (p10_bf * p01_bf))
+    dgp_bf = 0.5 * (chi_p + chi_p.T)
+    dgm_bf = 0.5 * (chi_m + chi_m.T)
+    for mat in (dgp_bf, dgm_bf, dgc_bf):
+        np.fill_diagonal(mat, np.nan)
+        mat[~np.isfinite(mat)] = np.nan
+
+    assert np.allclose(c.p11, p11_bf, rtol=1e-10, atol=1e-12)
+    assert np.allclose(c.dg_plus, dgp_bf, rtol=1e-8, atol=1e-8, equal_nan=True)
+    assert np.allclose(c.dg_minus, dgm_bf, rtol=1e-8, atol=1e-8, equal_nan=True)
+    assert np.allclose(c.dg_eff, dgc_bf, rtol=1e-8, atol=1e-8, equal_nan=True)
+    assert np.isclose(c.mean_dg_plus, np.nanmean(dgp_bf), rtol=1e-8)
+    assert c.residue_dg_plus.shape == (n_res,)
+    assert np.allclose(c.residue_dg_plus, np.nanmean(dgp_bf, axis=1)[unit_to_res], equal_nan=True)
+
+
+def test_ci2_coupling_free_energy():
+    """CI2 coupling free energies at 310 K must be finite and symmetric."""
+    model = WSMEModel.from_pdb(
+        DATA_DIR / "CI2.pdb",
+        stride_path=DATA_DIR / "CI2_stride.txt",
+        block_size=2,
+    )
+    res = model.solve("dsawl", level="block", temperature=310.0, compute_coupling=True)
+    c = res.coupling
+    assert c is not None
+    assert c.dg_plus.shape == (res.n_units, res.n_units)
+    assert c.residue_dg_plus.shape == (65,)
+    assert np.allclose(c.dg_plus, c.dg_plus.T, equal_nan=True)
+    assert np.isfinite(c.mean_dg_plus)
+    assert np.isfinite(c.mean_dg_eff)
