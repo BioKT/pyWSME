@@ -56,6 +56,31 @@ Executed Jupyter notebooks with inline figures are available in [`examples/`](ex
 2. [`02_comparing_wsme_solvers.ipynb`](examples/02_comparing_wsme_solvers.ipynb) — Comparative analysis of all 8 solver configurations (`residue` vs `block` $\times$ `SSA`, `DSA`, `DSAw/L`, `Exact 2^N`) across CI2, FynSH3, and Adenylate Kinase.
 3. [`03_multidomain_and_kinetics.ipynb`](examples/03_multidomain_and_kinetics.ipynb) — Transition-path kinetics and folding mechanisms on Villin HP35 (`2F4K`, 35 aa): 2D FES, temperature tilting, and Gillespie KMC transition-path analysis.
 
+## References & Citing
+
+### Citing `pyWSME`
+
+If you use `pyWSME` in your research, please cite the software package:
+
+- De Sancho, D. & Naganathan, A. N. *pyWSME: a unified Python package for Wako–Saitô–Muñoz–Eaton statistical-mechanical modeling of protein folding* (manuscript in preparation; see [`CITATION.cff`](CITATION.cff)).
+
+### Background Literature on the WSME Model
+
+Please also cite the foundational papers for the specific WSME formulation and solvers you use:
+
+**Foundational WSME model and exact $2^N$ solution**
+- Wako, H. & Saitô, N. (1978). Statistical mechanical theory of the protein conformation. I. General considerations and the application to homopolymers. *J. Phys. Soc. Jpn.*, **44**(6), 1931–1938.
+- Wako, H. & Saitô, N. (1978). Statistical mechanical theory of the protein conformation. II. Folding pathway for protein. *J. Phys. Soc. Jpn.*, **44**(6), 1939–1945.
+- Muñoz, V., Henry, E. R., Hofrichter, J., & Eaton, W. A. (1998). A statistical mechanical model for $\beta$-hairpin kinetics. *Proc. Natl. Acad. Sci. USA*, **95**(11), 5872–5879.
+- Muñoz, V. & Eaton, W. A. (1999). A simple model for calculating the kinetics of protein folding from three-dimensional structures. *Proc. Natl. Acad. Sci. USA*, **96**(20), 11311–11316.
+- Bruscolini, P. & Pelizzola, A. (2002). Exact solution of the Muñoz–Eaton model for protein folding. *Phys. Rev. Lett.*, **88**(25), 258101.
+
+**Electrostatics, loop closure (`DSAw/L`), block approximation, and kinetics**
+- Naganathan, A. N. (2012). Predictions from an Ising-like statistical mechanical model on the dynamic and thermodynamic effects of protein surface electrostatics. *J. Chem. Theory Comput.*, **8**(11), 4646–4656.
+- Henry, E. R., Best, R. B., & Eaton, W. A. (2013). Comparing a simple theoretical model for protein folding to all-atom molecular dynamics simulations. *Proc. Natl. Acad. Sci. USA*, **110**(44), 17880–17885.
+- Gopi, S., Aranganathan, A., & Naganathan, A. N. (2019). Thermodynamics and folding landscapes of large proteins from a statistical mechanical model. *Curr. Res. Struct. Biol.*, **1**, 6–12.
+- Madhan, H. & Naganathan, A. N. (2026). Hashi: Bridging statistical model-derived 1D microstate encodings and protein 3D structural ensembles. *J. Chem. Inf. Model.*, **66**(20), 13041–13049.
+
 ## License
 
 GPL-2.0-or-later.
