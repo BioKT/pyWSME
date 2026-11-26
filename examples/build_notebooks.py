@@ -286,52 +286,65 @@ plt.show()
 ]
 
 # ---------------------------------------------------------------------------
-# Notebook 3: Multi-domain AdK + Gillespie KMC transition-path sampling
+# Notebook 3: Transition-Path Kinetics and Folding Mechanisms on Villin HP35
 # ---------------------------------------------------------------------------
 nb3_cells = [
     md(
         """
-# 3. Multi-Domain Folding Mechanisms and Transition-Path Kinetics
+# 3. Transition-Path Kinetics and Folding Mechanisms: Villin HP35 (`2F4K`)
 
-This notebook demonstrates two advanced `pyWSME` capabilities:
-1. **Multi-domain folding of *E. coli* Adenylate Kinase (`4AKE`, 214 aa)**: 2D $(n_N, n_C)$ free-energy landscape, sequential domain folding pathway $p_i(n)$, and temperature-dependent landscape tilting.
-2. **Continuous-time Gillespie KMC transition-path sampling** on CI2: transition-path time distribution $P(t_{\\mathrm{TP}})$, secondary-structure formation order fractions, and time-rescaled residue folding profiles.
+This notebook illustrates `pyWSME`'s kinetic and mechanistic analysis on the canonical fast-folding 3-helix bundle **Villin HP35** (PDB `2F4K`, 35 aa, $T_m^{\\mathrm{exp}} = 361$~K):
+
+1. Calibrating $\\varepsilon_{\\mathrm{vdW}}$ to experimental $T_m^{\\mathrm{exp}} = 361$~K at single-residue resolution.
+2. Inspecting the 2D $(n_N, n_C)$ free-energy surface, residue folding pathway $p_i(n)$, and temperature tilting.
+3. Running continuous-time **Gillespie kinetic Monte Carlo (KMC)** transition-path sampling (`model.simulate_transition_paths()`) to compute:
+   - Transition-path time distribution $P(t_{\\mathrm{TP}})$,
+   - Secondary-structure helix formation order fractions (`123`, `132`, `213`, `231`, `312`, `321`),
+   - Time-rescaled residue folding probabilities $P_i(t/t_{\\mathrm{TP}})$ along transition paths.
 """
     ),
     code(
         """
 import numpy as np
 import matplotlib.pyplot as plt
-from pywsme import WSMEModel, apply_publication_style
+from pywsme import WSMEModel, apply_publication_style, detect_ss_elements
 
 apply_publication_style()
-adk = WSMEModel.from_pdb("../tests/data/4AKE.pdb", chain="A", block_size="auto")
-t_m_adk, _, _ = adk.find_melting_temperature(method="dsawl", level="block")
-res_adk = adk.solve("dsawl", level="block", temperature=t_m_adk, compute_pathway=True, compute_2d=True)
-print(f"Adenylate Kinase: {adk.structure.n_res} aa -> {adk.contact_map.n_blocks} blocks (L={adk.contact_map.block_size}), Tm = {t_m_adk:.2f} K")
+villin = WSMEModel.from_pdb("../tests/data/2F4K.pdb", chain="A", block_size=1)
+eps_cal, res_tm, met_tm = villin.calibrate_vdw_energy(
+    target_tm=361.0,
+    method="dsawl",
+    level="residue",
+    tol=1e-4,
+    update_params=True,
+)
+res_full = villin.solve("dsawl", level="residue", temperature=361.0, compute_pathway=True, compute_2d=True)
+elems = detect_ss_elements(villin.contact_map.ss_mask, ss_codes=villin.contact_map.ss_codes, min_length=4)
+
+print(f"Villin HP35 ({villin.structure.n_res} aa): eps_cal = {eps_cal*1000:.2f} J/mol")
+print(f"Barrier at 361 K = {met_tm.barrier_kj:.2f} kJ/mol ({met_tm.barrier_kt:.2f} RT), ln(kf) = {res_full.kramers_rate():.2f}")
+print("Detected helices:", [(e.index, e.ss_type, e.start+1, e.end+1) for e in elems])
 """
     ),
-    md("## 3.1 Adenylate Kinase 2D Landscape, Domain Pathway, and Temperature Tilting"),
+    md("## 3.1 Villin HP35 2D Free-Energy Surface, Equilibrium Pathway, and Temperature Tilting"),
     code(
         """
 fig, axes = plt.subplots(1, 3, figsize=(12.2, 3.5))
 
-res_adk.plot_fes_2d(ax=axes[0], vmax=35.0, title=f"A  AdK 2D FES ($T_m={t_m_adk:.0f}$ K)")
-res_adk.plot_pathway(ax=axes[1], title="B  AdK Pathway $p_i(n/N_b)$")
-for y_bnd in (30, 59, 122, 159):
-    axes[1].axhline(y_bnd, color="white", ls="--", lw=0.8, alpha=0.85)
-axes[1].text(0.05, 44, "AMPbd", color="white", fontsize=8, fontweight="bold")
-axes[1].text(0.05, 140, "LID", color="white", fontsize=8, fontweight="bold")
+res_full.plot_fes_2d(ax=axes[0], vmax=20.0, title="A  HP35 2D FES (361 K)")
+res_full.plot_pathway(ax=axes[1], title="B  HP35 Equilibrium Pathway $p_i(n/N)$")
+for e in elems:
+    axes[1].axhline(e.start + 0.5, color="white", ls="--", lw=0.8)
+    axes[1].axhline(e.end + 1.5, color="white", ls="--", lw=0.8)
 
-# Panel C: Temperature-dependent 1D FES tilting
-for T_off, col in [(-15, "#1F77B4"), (0, "#C0392B"), (+15, "#7F8C8D")]:
-    rT = adk.solve("dsawl", level="block", temperature=t_m_adk + T_off, compute_pathway=False, compute_2d=False)
-    axes[2].plot(rT.rc_fraction, rT.fes_1d, label=f"T = {t_m_adk+T_off:.0f} K", color=col, lw=1.8)
+for T_val, col in [(330.0, "#1F77B4"), (361.0, "#C0392B"), (390.0, "#7F8C8D")]:
+    rT = villin.solve("dsawl", level="residue", temperature=T_val, compute_pathway=False, compute_2d=False)
+    axes[2].plot(rT.rc_fraction, rT.fes_1d, label=f"T = {T_val:.0f} K", color=col, lw=1.8)
 axes[2].set_xlim(0, 1)
-axes[2].set_ylim(-1, 60)
-axes[2].set_xlabel("Fraction of native blocks ($n/N_b$)")
+axes[2].set_ylim(-0.5, 22)
+axes[2].set_xlabel("Fraction of native residues ($n/N$)")
 axes[2].set_ylabel(r"Free energy (kJ mol$^{-1}$)")
-axes[2].set_title("C  Temperature Tilting of AdK FES")
+axes[2].set_title("C  Temperature Tilting of HP35 FES")
 axes[2].spines["top"].set_visible(False)
 axes[2].spines["right"].set_visible(False)
 axes[2].legend(frameon=False)
@@ -340,24 +353,23 @@ plt.tight_layout()
 plt.show()
 """
     ),
-    md("## 3.2 Gillespie KMC Transition-Path Sampling on CI2"),
+    md("## 3.2 Gillespie KMC Transition-Path Sampling (Henry, Best & Eaton Style)"),
     code(
         """
-ci2 = WSMEModel.from_pdb("../tests/data/CI2.pdb", stride_path="../tests/data/CI2_stride.txt", block_size=3)
-t_m_ci2, _, _ = ci2.find_melting_temperature(method="dsawl", level="block")
-
-tp = ci2.simulate_transition_paths(
-    level="block",
-    temperature=t_m_ci2,
-    n_paths=25,
-    max_steps=120_000,
+tp = villin.simulate_transition_paths(
+    level="residue",
+    temperature=361.0,
+    n_paths=150,
+    max_steps=150_000,
+    rc_unfolded=max(5, met_tm.rc_unfolded),
+    rc_folded=min(29, met_tm.rc_folded),
+    elements=elems,
     seed=42,
 )
 print(f"Collected {tp.n_paths} transition paths at T = {tp.temperature:.1f} K")
-print("Detected SS elements:", [(e.index, e.ss_type, e.start+1, e.end+1) for e in tp.elements])
-print("Top folding mechanisms:", sorted(tp.mechanism_fractions.items(), key=lambda kv: -kv[1])[:5])
+print("Helix formation order fractions:", {k: round(v, 3) for k, v in tp.mechanism_fractions.items()})
 
-fig = tp.plot_summary(title=f"CI2 Gillespie KMC Transition Paths (N_TP = {tp.n_paths}, T = {t_m_ci2:.1f} K)")
+fig = tp.plot_summary(title=f"Villin HP35 (2F4K) Transition-Path Analysis ($N_{{TP}}={tp.n_paths}$, T = 361 K)")
 plt.show()
 """
     ),
