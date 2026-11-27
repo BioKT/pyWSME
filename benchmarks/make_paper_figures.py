@@ -376,86 +376,144 @@ def build_villin_tp_fig2(force_rerun: bool = False) -> None:
 
     n_res = model.structure.n_res
 
-    # Vertical layout: 2x2 top + 1 full-width panel on bottom
-    fig = plt.figure(figsize=(5.6, 6.8))
+    # Fit WT Villin HP35 (1YRF) DSC excess heat capacity (Henry, Best & Eaton 2013 Fig. 2C)
+    from scipy.optimize import least_squares
+    from pywsme import WSMEParameters
+
+    dsc_csv = ROOT / "examples" / "data" / "henry2013_fig2c_dsc.csv"
+    dsc_arr = np.loadtxt(dsc_csv, delimiter=",", skiprows=1)
+    T_dsc = dsc_arr[:, 0]
+    cp_exp_kj = dsc_arr[:, 2]
+    m_1yrf = WSMEModel.from_pdb(
+        DATA_DIR / "1YRF.pdb", pH=5.0, block_size=1, params=WSMEParameters(delta_cp=0.0)
+    )
+    T_dsc_grid = np.linspace(280.0, 405.0, 55)
+
+    def _eval_villin_cp(vdw, ds):
+        m_1yrf.params.vdw_energy = float(vdw)
+        m_1yrf.params.delta_s = float(ds)
+        m_1yrf.log_z_res = m_1yrf._compute_residue_entropies()
+        lz = np.empty_like(T_dsc_grid)
+        pf = np.empty_like(T_dsc_grid)
+        for ii, TT in enumerate(T_dsc_grid):
+            rr = m_1yrf.solve("exact", level="residue", temperature=float(TT), compute_pathway=False, compute_2d=False)
+            lz[ii] = rr.log_z
+            pf[ii] = rr.analyze(gas_constant=m_1yrf.params.gas_constant).p_folded
+        fe = m_1yrf.params.gas_constant * T_dsc_grid * lz
+        cp_ex = T_dsc_grid * np.gradient(np.gradient(fe, T_dsc_grid), T_dsc_grid)
+        # Linear baseline step c0 + c1*(1 - P_F) via variable projection
+        cp_ex_e = np.interp(T_dsc, T_dsc_grid, cp_ex)
+        pu_e = 1.0 - np.interp(T_dsc, T_dsc_grid, pf)
+        X = np.column_stack([np.ones_like(pu_e), pu_e])
+        coef, _, _, _ = np.linalg.lstsq(X, cp_exp_kj - cp_ex_e, rcond=None)
+        cp_pred_e = cp_ex_e + X @ coef
+        cp_pred_g = cp_ex + coef[0] + coef[1] * (1.0 - pf)
+        return cp_pred_e, cp_pred_g
+
+    opt_dsc = least_squares(
+        lambda th: _eval_villin_cp(th[0], th[1])[0] - cp_exp_kj,
+        x0=[-0.111, -0.018],
+        bounds=([-0.25, -0.035], [-0.02, -0.005]),
+        xtol=1e-5,
+        ftol=1e-5,
+    )
+    cp_pred_e, cp_pred_g = _eval_villin_cp(*opt_dsc.x)
+    r2_dsc = 1.0 - np.sum((cp_pred_e - cp_exp_kj) ** 2) / np.sum((cp_exp_kj - cp_exp_kj.mean()) ** 2)
+    print(f"Villin 1YRF DSC fit: vdw={opt_dsc.x[0]*1000:.2f} J/mol, dS={opt_dsc.x[1]*1000:.2f} J/(mol K), R^2={r2_dsc:.4f}")
+
+    # Vertical layout: 3x2 top + 1 full-width panel on bottom
+    fig = plt.figure(figsize=(5.6, 8.2))
     gs = gridspec.GridSpec(
-        3,
+        4,
         2,
         figure=fig,
-        height_ratios=[0.95, 1.0, 1.18],
-        hspace=0.40,
+        height_ratios=[0.92, 0.95, 0.95, 1.18],
+        hspace=0.44,
         wspace=0.35,
-        left=0.125,
+        left=0.13,
         right=0.835,
-        top=0.955,
-        bottom=0.075,
+        top=0.965,
+        bottom=0.06,
     )
 
     # --- (A) Nice VMD/Tachyon cartoon of Villin HP35 ---
     ax_a = fig.add_subplot(gs[0, 0])
     ax_a.imshow(imread(villin_png))
     ax_a.axis("off")
-    ax_a.set_title("A  Villin HP35 (2F4K)", loc="left", fontsize=10.2, fontweight="bold", pad=4)
+    ax_a.set_title("A  Villin HP35", loc="left", fontsize=10.2, fontweight="bold", pad=4)
 
-    # --- (B) Representative KMC folding time series ---
+    # --- (B) Experimental DSC excess heat capacity fit (1YRF, Henry 2013) ---
     ax_b = fig.add_subplot(gs[0, 1])
+    ax_b.scatter(T_dsc, cp_exp_kj, color="#C0392B", s=16, zorder=3, label="DSC exp.")
+    ax_b.plot(T_dsc_grid, cp_pred_g, color="black", lw=1.7, zorder=4, label=f"$R^2={r2_dsc:.3f}$")
+    ax_b.set_xlim(280, 405)
+    ax_b.set_ylim(-0.2, 7.2)
+    ax_b.set_xlabel("Temperature (K)")
+    ax_b.set_ylabel(r"$C_p^{\mathrm{ex}}$ (kJ mol$^{-1}$ K$^{-1}$)")
+    ax_b.spines["top"].set_visible(False)
+    ax_b.spines["right"].set_visible(False)
+    ax_b.legend(frameon=False, fontsize=7.2, loc="upper left", handlelength=1.4)
+    ax_b.set_title("B  DSC heat capacity", loc="left", fontsize=10.2, fontweight="bold", pad=4)
+
+    # --- (C) Representative KMC folding time series ---
+    ax_c = fig.add_subplot(gs[1, 0])
     n_show = len(traj_time)
     t_seg = traj_time[:n_show]
     q_seg = traj_rc[:n_show] / float(n_res)
-    ax_b.plot(t_seg, q_seg, color="#1F2C75", lw=0.6)
-    ax_b.axhline(rc_u / float(n_res), color="#C0392B", ls="--", lw=1.0, label=r"$n_U/N$")
-    ax_b.axhline(rc_f / float(n_res), color="#1F77B4", ls="--", lw=1.0, label=r"$n_F/N$")
-    ax_b.set_xlim(t_seg[0], t_seg[-1])
-    ax_b.set_ylim(-0.02, 1.05)
-    ax_b.set_xlabel(r"Time ($1/k_0$)")
-    ax_b.set_ylabel(r"Nativeness ($n/N$)")
-    ax_b.spines["top"].set_visible(False)
-    ax_b.spines["right"].set_visible(False)
-    ax_b.set_title("B  KMC trajectory (361 K)", loc="left", fontsize=10.2, fontweight="bold", pad=4)
+    ax_c.plot(t_seg, q_seg, color="#1F2C75", lw=0.6)
+    ax_c.axhline(rc_u / float(n_res), color="#C0392B", ls="--", lw=1.0)
+    ax_c.axhline(rc_f / float(n_res), color="#1F77B4", ls="--", lw=1.0)
+    ax_c.set_xlim(t_seg[0], t_seg[-1])
+    ax_c.set_ylim(-0.02, 1.05)
+    ax_c.set_xlabel(r"Time ($1/k_0$)")
+    ax_c.set_ylabel(r"Nativeness ($n/N$)")
+    ax_c.spines["top"].set_visible(False)
+    ax_c.spines["right"].set_visible(False)
+    ax_c.set_title("C  KMC trajectory (361 K)", loc="left", fontsize=10.2, fontweight="bold", pad=4)
 
-    # --- (C) P(t_TP) ---
-    ax_c = fig.add_subplot(gs[1, 0])
+    # --- (D) P(t_TP) ---
+    ax_d = fig.add_subplot(gs[1, 1])
     t_hi = float(np.percentile(tp_times, 98.5))
     bins = np.linspace(0.0, max(t_hi, 1e-9), 26)
     hist, edges = np.histogram(tp_times, bins=bins, density=True)
     centers = 0.5 * (edges[:-1] + edges[1:])
-    ax_c.plot(centers, hist, color="#1F2C75", lw=1.7)
-    ax_c.fill_between(centers, 0, hist, color="#1F2C75", alpha=0.14)
-    ax_c.set_xlim(0.0, t_hi)
-    ax_c.set_ylim(bottom=0.0)
-    ax_c.set_xlabel(r"$t_{\mathrm{TP}}$ ($1/k_0$)")
-    ax_c.set_ylabel(r"$P(t_{\mathrm{TP}})$")
-    ax_c.spines["top"].set_visible(False)
-    ax_c.spines["right"].set_visible(False)
-    ax_c.set_title(
-        f"C  TP time ($N_{{\\mathrm{{TP}}}}={n_paths}$)",
+    ax_d.plot(centers, hist, color="#1F2C75", lw=1.7)
+    ax_d.fill_between(centers, 0, hist, color="#1F2C75", alpha=0.14)
+    ax_d.set_xlim(0.0, t_hi)
+    ax_d.set_ylim(bottom=0.0)
+    ax_d.set_xlabel(r"$t_{\mathrm{TP}}$ ($1/k_0$)")
+    ax_d.set_ylabel(r"$P(t_{\mathrm{TP}})$")
+    ax_d.spines["top"].set_visible(False)
+    ax_d.spines["right"].set_visible(False)
+    ax_d.set_title(
+        f"D  TP time ($N_{{\\mathrm{{TP}}}}={n_paths}$)",
         loc="left",
         fontsize=10.2,
         fontweight="bold",
         pad=4,
     )
 
-    # --- (D) Fraction of TPs by helix formation order ---
-    ax_d = fig.add_subplot(gs[1, 1])
-    x = np.arange(len(mech_keys))
-    ax_d.bar(x, mech_vals, width=0.58, color="#C0392B", edgecolor="none")
-    ax_d.set_xticks(x)
-    ax_d.set_xticklabels(mech_keys, fontsize=8.8)
-    ax_d.set_ylim(0.0, max(0.50, max(mech_vals) * 1.15))
-    ax_d.set_xlabel("Helix formation order")
-    ax_d.set_ylabel("Fraction of TPs")
-    ax_d.spines["top"].set_visible(False)
-    ax_d.spines["right"].set_visible(False)
-    ax_d.set_title("D  Folding mechanisms", loc="left", fontsize=10.2, fontweight="bold", pad=4)
-
-    # --- (E) Full-width time-rescaled residue folding profile + VMD SS sidebar ---
+    # --- (E) Fraction of TPs by helix formation order ---
     ax_e = fig.add_subplot(gs[2, :])
+    x = np.arange(len(mech_keys))
+    ax_e.bar(x, mech_vals, width=0.52, color="#C0392B", edgecolor="none")
+    ax_e.set_xticks(x)
+    ax_e.set_xticklabels(mech_keys, fontsize=9.2)
+    ax_e.set_ylim(0.0, max(0.50, max(mech_vals) * 1.15))
+    ax_e.set_xlabel("Helix formation order")
+    ax_e.set_ylabel("Fraction of TPs")
+    ax_e.spines["top"].set_visible(False)
+    ax_e.spines["right"].set_visible(False)
+    ax_e.set_title("E  Folding mechanisms", loc="left", fontsize=10.2, fontweight="bold", pad=4)
+
+    # --- (F) Full-width time-rescaled residue folding profile + VMD SS sidebar ---
+    ax_f = fig.add_subplot(gs[3, :])
     n_bins = tp_profile.shape[1]
     n_pre = max(6, n_bins // 5)
     pre_block = np.repeat(pre_tp_profile[:, np.newaxis], n_pre, axis=1)
     combined = np.hstack([pre_block, tp_profile])
     x_min = -n_pre / n_bins
-    im_e = ax_e.imshow(
+    im_e = ax_f.imshow(
         combined,
         origin="lower",
         aspect="auto",
@@ -465,20 +523,20 @@ def build_villin_tp_fig2(force_rerun: bool = False) -> None:
         vmax=1.0,
         interpolation="nearest",
     )
-    ax_e.axvline(0.0, color="white", ls="--", lw=1.0)
+    ax_f.axvline(0.0, color="white", ls="--", lw=1.0)
     for elem in elems:
-        ax_e.axhline(elem.start + 0.5, color="white", ls="--", lw=0.85)
-        ax_e.axhline(elem.end + 1.5, color="white", ls="--", lw=0.85)
-    ax_e.set_xlim(x_min, 1.0)
-    ax_e.set_ylim(0.5, n_res + 0.5)
-    ax_e.set_xticks([x_min * 0.5, 0.0, 0.5, 1.0])
-    ax_e.set_xticklabels(["U", "0", "0.5", "1"])
-    ax_e.set_xlabel(r"Fraction of transition path ($t / t_{\mathrm{TP}}$)")
-    ax_e.set_ylabel("Residue number")
-    ax_e.set_title("E  Residue folding along transition paths", loc="left", fontsize=10.2, fontweight="bold", pad=4)
+        ax_f.axhline(elem.start + 0.5, color="white", ls="--", lw=0.85)
+        ax_f.axhline(elem.end + 1.5, color="white", ls="--", lw=0.85)
+    ax_f.set_xlim(x_min, 1.0)
+    ax_f.set_ylim(0.5, n_res + 0.5)
+    ax_f.set_xticks([x_min * 0.5, 0.0, 0.5, 1.0])
+    ax_f.set_xticklabels(["U", "0", "0.5", "1"])
+    ax_f.set_xlabel(r"Fraction of transition path ($t / t_{\mathrm{TP}}$)")
+    ax_f.set_ylabel("Residue number")
+    ax_f.set_title("F  Residue folding along transition paths", loc="left", fontsize=10.2, fontweight="bold", pad=4)
 
     # VMD-colored helix sidebar
-    ax_ss = ax_e.inset_axes([1.02, 0.0, 0.055, 1.0], transform=ax_e.transAxes)
+    ax_ss = ax_f.inset_axes([1.02, 0.0, 0.055, 1.0], transform=ax_f.transAxes)
     ax_ss.set_xlim(0.0, 1.0)
     ax_ss.set_ylim(0.5, n_res + 0.5)
     ax_ss.axis("off")
@@ -510,7 +568,7 @@ def build_villin_tp_fig2(force_rerun: bool = False) -> None:
         )
     ax_ss.set_title("SS", fontsize=8.5, pad=3)
 
-    cax = ax_e.inset_axes([1.105, 0.04, 0.035, 0.92], transform=ax_e.transAxes)
+    cax = ax_f.inset_axes([1.105, 0.04, 0.035, 0.92], transform=ax_f.transAxes)
     cb_e = fig.colorbar(im_e, cax=cax)
     cb_e.set_ticks([0.1, 0.5, 0.9])
     cb_e.ax.tick_params(labelsize=8.5)

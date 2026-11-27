@@ -56,7 +56,7 @@ Executed Jupyter notebooks with inline figures are available in [`examples/`](ex
 1. [`01_quickstart_ci2.ipynb`](examples/01_quickstart_ci2.ipynb) — End-to-end walkthrough on CI2: contact map, 1D/2D free-energy landscapes, folding pathway $p_i(n)$, thermal denaturation & heat capacity $C_p(T)$, and calibration.
 2. [`02_comparing_wsme_solvers.ipynb`](examples/02_comparing_wsme_solvers.ipynb) — Comparative analysis of all 8 solver configurations (`residue` vs `block` $\times$ `SSA`, `DSA`, `DSAw/L`, `Exact 2^N`) across CI2, FynSH3, and Adenylate Kinase.
 3. [`03_multidomain_and_kinetics.ipynb`](examples/03_multidomain_and_kinetics.ipynb) — Transition-path kinetics and folding mechanisms on Villin HP35 (`2F4K`, 35 aa): 2D FES, temperature tilting, and Gillespie KMC transition-path analysis.
-4. [`04_fitting_experimental_data_henry2013.ipynb`](examples/04_fitting_experimental_data_henry2013.ipynb) — Global fitting of `pyWSME` parameters to digitized experimental DSC ($C_p(T)$), tryptophan fluorescence, and laser T-jump relaxation kinetics of Villin HP35 (`1YRF`) from Henry, Best & Eaton (*PNAS* 2013, Fig. 2C–E).
+4. [`04_fitting_dsc_heat_capacity.ipynb`](examples/04_fitting_dsc_heat_capacity.ipynb) — Fitting experimental differential scanning calorimetry ($C_p(T)$) profiles directly from the partition function across three regimes: Villin HP35 (`1YRF`, Henry *et al.* 2013, $R^2=0.997$), pfACBP (`pfACBP16mod1`, *Biochemistry* 2023 `A16.dat`, $R^2=0.996$, $\chi^2_r=0.37$), and CI2.
 
 ## References & Citing
 
