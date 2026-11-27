@@ -30,7 +30,7 @@ In this tutorial, we demonstrate how to calibrate `pyWSME` energetics ($\\vareps
 
 1. **Villin HP35 (`1YRF`, 35 aa)** — Fast-folding, low-barrier three-helix bundle; experimental DSC digitized from Henry, Best & Eaton (*PNAS*, 2013, Fig. 2C).
 2. **pfACBP (`pfACBP16mod1.pdb`, 90 aa)** — *"Quite two-state-like without being two-state"*; experimental DSC (`A16.dat`) with measurement uncertainties from Naganathan *et al.* (*Biochemistry*, 2023, `10.1021/acs.biochem.3c00449`).
-3. **CI2 (`CI2.pdb`, 65 aa)** — Canonical cooperative two-state folder anchored to its experimental $T_m = 345\\text{ K}$ for direct comparison of calorimetric cooperativity and free-energy barrier height.
+3. **CI2 I76V (`CI2.pdb`, 65 aa)** — Canonical cooperative two-state folder; experimental baseline-subtracted DSC excess $C_p^{\\mathrm{ex}}(T)$ of the I76V mutant ($T_m = 65.2\\,^\\circ\\mathrm{C}$, $\\Delta H_{\\mathrm{cal}} = 61.9\\text{ kcal mol}^{-1}$) digitized from Jackson & Fersht (*Biochemistry*, 1993, Fig. 3B).
 """
     ),
     code(
@@ -90,6 +90,8 @@ def fit_dsc_cp(
         cp_ex_e = np.interp(T_exp, T_grid, cp_ex)
         pf_e = np.interp(T_exp, T_grid, p_f)
         pu_e = 1.0 - pf_e
+        if baseline_mode == "none":
+            return cp_ex_e, cp_ex, np.array([])
         if baseline_mode == "step":
             X_e = np.column_stack([np.ones_like(pu_e), pu_e])
             X_g = np.column_stack([np.ones_like(p_f), 1.0 - p_f])
@@ -163,26 +165,40 @@ print(f"  DSC R^2 = {fit_acbp['r2']:.4f}, reduced chi^2 = {fit_acbp['chi2_red']:
 print(f"  At Tm = {fit_acbp['T_peak']:.1f} K: barrier = {met_acbp.barrier_kj:.2f} kJ/mol ({met_acbp.barrier_kt:.2f} RT)")
 """
     ),
-    md("## 4.3 Example 3: CI2 (`CI2.pdb`, Canonical Cooperative Two-State Reference)"),
+    md("## 4.3 Example 3: CI2 I76V (`CI2.pdb`, Jackson & Fersht 1993 Fig. 3B)"),
     code(
         """
-m_ci2 = WSMEModel.from_pdb(
-    "../tests/data/CI2.pdb", stride_path="../tests/data/CI2_stride.txt", block_size=1, params=WSMEParameters(delta_cp=0.0)
-)
-eps_ci2, res_ci2_tm, met_ci2 = m_ci2.calibrate_vdw_energy(target_tm=345.0, method="exact", level="residue", tol=1e-4)
-T_ci2_grid = np.linspace(305.0, 385.0, 49)
-melt_ci2 = m_ci2.thermal_denaturation(T_ci2_grid, method="exact", level="residue")
+dsc_ci2 = pd.read_csv("data/jackson1993_ci2_i76v_dsc.csv")
+T_ci2 = dsc_ci2["T_K"].to_numpy()
+cp_ci2 = dsc_ci2["excess_Cp_kJ_mol_K"].to_numpy()
 
-print(f"CI2 ({m_ci2.structure.n_res} aa, calibrated to Tm=345 K): vdw = {eps_ci2*1000:.2f} J/mol")
-print(f"  Peak excess Cp = {np.nanmax(melt_ci2['heat_capacity']):.2f} kJ/(mol K), barrier = {met_ci2.barrier_kj:.2f} kJ/mol ({met_ci2.barrier_kt:.2f} RT)")
+# WT CI2 structure used as template for the conservative core mutant I76V (pH 3.0 -> protonated His)
+m_ci2 = WSMEModel.from_pdb(
+    "../tests/data/CI2.pdb",
+    stride_path="../tests/data/CI2_stride.txt",
+    pH=3.0,
+    block_size=1,
+    params=WSMEParameters(delta_cp=0.0),
+)
+# Subtract the unfolded-state heat-capacity step (matching Jackson & Fersht Fig. 3A interpolative baseline)
+fit_ci2 = fit_dsc_cp(
+    m_ci2, T_ci2, cp_ci2, method="exact", level="residue", baseline_mode="step", n_grid=51
+)
+res_ci2_tm = m_ci2.solve(
+    "exact", level="residue", temperature=fit_ci2["T_peak"], compute_pathway=False, compute_2d=False
+)
+met_ci2 = res_ci2_tm.analyze()
+
+print(f"CI2 I76V ({m_ci2.structure.n_res} aa): vdw = {fit_ci2['vdw_J_mol']:.2f} J/mol, dS = {fit_ci2['ds_J_mol_K']:.2f} J/(mol K)")
+print(f"  DSC R^2 = {fit_ci2['r2']:.4f}, barrier at {fit_ci2['T_peak']:.1f} K = {met_ci2.barrier_kj:.2f} kJ/mol ({met_ci2.barrier_kt:.2f} RT)")
 """
     ),
-    md("## 4.4 Side-by-Side Comparison: Calorimetric $C_p(T)$ Peaks vs. Underlying 1D Free-Energy Landscapes"),
+    md("## 4.4 Side-by-Side Comparison: Calorimetric $C_p(T)$ Fits vs. Underlying 1D Free-Energy Landscapes"),
     code(
         """
 fig, axes = plt.subplots(2, 3, figsize=(11.4, 6.2))
 
-# --- Row 1: Heat capacity profiles Cp(T) ---
+# --- Row 1: Experimental DSC Cp(T) fits ---
 # A: Villin HP35
 ax = axes[0, 0]
 ax.scatter(T_vil, cp_vil, color="#C0392B", s=22, zorder=3, label="Experiment (Henry 2013)")
@@ -205,13 +221,13 @@ ax.spines["top"].set_visible(False)
 ax.spines["right"].set_visible(False)
 ax.legend(frameon=False, fontsize=7.8)
 
-# C: CI2
+# C: CI2 I76V
 ax = axes[0, 2]
-ax.plot(T_ci2_grid, melt_ci2["heat_capacity"], color="#1F77B4", lw=2.0, label="pyWSME ($T_m = 345$ K)")
-ax.fill_between(T_ci2_grid, 0, np.maximum(0, melt_ci2["heat_capacity"]), color="#1F77B4", alpha=0.14)
+ax.scatter(T_ci2, cp_ci2, color="#C0392B", s=20, zorder=3, label="Experiment (Jackson 1993)")
+ax.plot(fit_ci2["T_grid"], fit_ci2["cp_grid"], color="black", lw=1.9, zorder=4, label=f"pyWSME ($R^2={fit_ci2['r2']:.3f}$)")
 ax.set_xlabel("Temperature (K)")
 ax.set_ylabel(r"$C_p^{\mathrm{ex}}$ (kJ mol$^{-1}$ K$^{-1}$)")
-ax.set_title("C  CI2 (65 aa, cooperative two-state)", loc="left", fontweight="bold", fontsize=9.5)
+ax.set_title("C  CI2 I76V (65 aa, cooperative two-state)", loc="left", fontweight="bold", fontsize=9.5)
 ax.spines["top"].set_visible(False)
 ax.spines["right"].set_visible(False)
 ax.legend(frameon=False, fontsize=7.8)
@@ -220,7 +236,7 @@ ax.legend(frameon=False, fontsize=7.8)
 for col, (res_tm, met, lbl, colr) in enumerate([
     (res_vil_tm, met_vil, f"D  Villin FES at {fit_vil['T_peak']:.0f} K ($\\Delta G^\\ddagger={met_vil.barrier_kt:.1f}\\,RT$)", "#C0392B"),
     (res_acbp_tm, met_acbp, f"E  pfACBP FES at {fit_acbp['T_peak']:.0f} K ($\\Delta G^\\ddagger={met_acbp.barrier_kt:.1f}\\,RT$)", "#8E44AD"),
-    (res_ci2_tm, met_ci2, f"F  CI2 FES at 345 K ($\\Delta G^\\ddagger={met_ci2.barrier_kt:.1f}\\,RT$)", "#1F77B4"),
+    (res_ci2_tm, met_ci2, f"F  CI2 I76V FES at {fit_ci2['T_peak']:.0f} K ($\\Delta G^\\ddagger={met_ci2.barrier_kt:.1f}\\,RT$)", "#1F77B4"),
 ]):
     ax = axes[1, col]
     ax.plot(res_tm.rc_fraction, res_tm.fes_1d, color=colr, lw=2.0)
