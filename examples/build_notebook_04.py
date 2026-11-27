@@ -74,8 +74,7 @@ def fit_dsc_cp(
     def _eval(vdw, ds):
         model.params.vdw_energy = float(vdw)
         model.params.delta_s = float(ds)
-        model.log_z_res = model._compute_residue_entropies()
-        model.log_z_block = model._compute_block_entropies()
+        model.update_entropies()
         log_z = np.empty_like(T_grid)
         p_f = np.empty_like(T_grid)
         for i, T in enumerate(T_grid):
@@ -248,6 +247,95 @@ for col, (res_tm, met, lbl, colr) in enumerate([
     ax.set_title(lbl, loc="left", fontweight="bold", fontsize=9.2)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
+
+plt.tight_layout()
+plt.show()
+"""
+    ),
+    md(
+        """
+## 4.5 Flavored vs. Uniform Entropic Costs (`entropy_mode`)
+
+By default (`entropy_mode="flavored"`), `pyWSME` follows the sequence- and secondary-structure-dependent entropic scheme of Gopi *et al.* (2019): zero entropic penalty for Pro, $\\Delta S$ for structured helix/strand/$3_{10}$-helix residues (STRIDE/DSSP `H`/`E`/`G`), and $\\Delta S + \\Delta\\Delta S$ for Gly and coil/turn residues.
+
+Users can also select a fixed entropic cost for all residues via `WSMEParameters(entropy_mode="uniform")`. Below we compare both entropy flavors when fitting the CI2 I76V DSC profile.
+"""
+    ),
+    code(
+        """
+m_ci2_uni = WSMEModel.from_pdb(
+    "../tests/data/CI2.pdb",
+    stride_path="../tests/data/CI2_stride.txt",
+    pH=3.0,
+    block_size=1,
+    params=WSMEParameters(delta_cp=0.0, entropy_mode="uniform"),
+)
+fit_ci2_uni = fit_dsc_cp(
+    m_ci2_uni, T_ci2, cp_ci2, method="exact", level="residue", baseline_mode="step", n_grid=51
+)
+res_ci2_uni_tm = m_ci2_uni.solve(
+    "exact", level="residue", temperature=fit_ci2_uni["T_peak"], compute_pathway=False, compute_2d=False
+)
+met_ci2_uni = res_ci2_uni_tm.analyze()
+
+print(
+    f"CI2 I76V flavored: vdw = {fit_ci2['vdw_J_mol']:.2f} J/mol, "
+    f"dS = {fit_ci2['ds_J_mol_K']:.2f} J/(mol K), R^2 = {fit_ci2['r2']:.4f}, "
+    f"barrier = {met_ci2.barrier_kt:.2f} RT"
+)
+print(
+    f"CI2 I76V uniform : vdw = {fit_ci2_uni['vdw_J_mol']:.2f} J/mol, "
+    f"dS = {fit_ci2_uni['ds_J_mol_K']:.2f} J/(mol K), R^2 = {fit_ci2_uni['r2']:.4f}, "
+    f"barrier = {met_ci2_uni.barrier_kt:.2f} RT"
+)
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.8, 3.4))
+ax1.scatter(T_ci2, cp_ci2, color="#C0392B", s=20, zorder=3, label="Experiment (Jackson 1993)")
+ax1.plot(
+    fit_ci2["T_grid"],
+    fit_ci2["cp_grid"],
+    color="black",
+    lw=1.9,
+    label=f"Flavored ($R^2={fit_ci2['r2']:.3f}$)",
+)
+ax1.plot(
+    fit_ci2_uni["T_grid"],
+    fit_ci2_uni["cp_grid"],
+    color="#1F77B4",
+    ls="--",
+    lw=1.9,
+    label=f"Uniform ($R^2={fit_ci2_uni['r2']:.3f}$)",
+)
+ax1.set_xlabel("Temperature (K)")
+ax1.set_ylabel(r"$C_p^{\\mathrm{ex}}$ (kJ mol$^{-1}$ K$^{-1}$)")
+ax1.set_title("A  CI2 I76V DSC: Flavored vs. Uniform Entropy", loc="left", fontweight="bold", fontsize=9.2)
+ax1.spines["top"].set_visible(False)
+ax1.spines["right"].set_visible(False)
+ax1.legend(frameon=False, fontsize=7.8)
+
+ax2.plot(
+    res_ci2_tm.rc_fraction,
+    res_ci2_tm.fes_1d,
+    color="black",
+    lw=1.9,
+    label=f"Flavored ($\\Delta G^\\ddagger={met_ci2.barrier_kt:.1f}\\,RT$)",
+)
+ax2.plot(
+    res_ci2_uni_tm.rc_fraction,
+    res_ci2_uni_tm.fes_1d,
+    color="#1F77B4",
+    ls="--",
+    lw=1.9,
+    label=f"Uniform ($\\Delta G^\\ddagger={met_ci2_uni.barrier_kt:.1f}\\,RT$)",
+)
+ax2.set_xlim(0.0, 1.0)
+ax2.set_ylim(bottom=-0.5)
+ax2.set_xlabel("Fraction of native residues ($n / N$)")
+ax2.set_ylabel(r"Free energy at $T_m$ (kJ mol$^{-1}$)")
+ax2.set_title(f"B  1D FES at {fit_ci2['T_peak']:.0f} K", loc="left", fontweight="bold", fontsize=9.2)
+ax2.spines["top"].set_visible(False)
+ax2.spines["right"].set_visible(False)
+ax2.legend(frameon=False, fontsize=7.8)
 
 plt.tight_layout()
 plt.show()

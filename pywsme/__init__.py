@@ -18,6 +18,7 @@ from .structure import (
     build_blocks,
 )
 from .model import (
+    VALID_ENTROPY_MODES,
     VALID_METHODS,
     VALID_LEVELS,
     CouplingResult,
@@ -58,6 +59,7 @@ __all__ = [
     "compute_contact_map",
     "recommend_block_size",
     "build_blocks",
+    "VALID_ENTROPY_MODES",
     "VALID_METHODS",
     "VALID_LEVELS",
     "CouplingResult",

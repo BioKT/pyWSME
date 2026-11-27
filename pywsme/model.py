@@ -39,6 +39,7 @@ from .structure import (
 
 VALID_METHODS = ("ssa", "dsa", "dsawl", "exact")
 VALID_LEVELS = ("residue", "block")
+VALID_ENTROPY_MODES = ("flavored", "uniform")
 
 
 @dataclass
@@ -72,6 +73,13 @@ class WSMEParameters:
         4 for membrane proteins).
     gas_constant : float, default=0.008314
         Ideal gas constant :math:`R` in kJ/(mol*K).
+    entropy_mode : {"flavored", "uniform"}, default="flavored"
+        Entropic cost assignment scheme. ``"flavored"`` applies zero entropic
+        penalty to proline, ``delta_s`` to structured helix/strand/:math:`3_{10}`-helix
+        residues (STRIDE/DSSP ``H``/``E``/``G``), and ``delta_s + delta_delta_s``
+        to glycine and coil/turn residues (Gopi et al., 2019). ``"uniform"``
+        assigns a single fixed entropic penalty ``delta_s`` to every residue
+        (and loop-closure residue) regardless of sequence or secondary structure.
 
     References
     ----------
@@ -89,6 +97,21 @@ class WSMEParameters:
     ionic_strength: float = 0.1
     dielectric: float = 29.0
     gas_constant: float = 0.008314
+    entropy_mode: str = "flavored"
+
+    def __post_init__(self) -> None:
+        mode = str(self.entropy_mode).lower()
+        if mode not in VALID_ENTROPY_MODES:
+            raise ValueError(
+                f"entropy_mode must be one of {VALID_ENTROPY_MODES}, got {self.entropy_mode!r}"
+            )
+        self.entropy_mode = mode
+
+    def loop_entropy_log_weight(self) -> float:
+        """Return per-residue loop-closure entropic log-weight ``Delta S_loop / R``."""
+        if self.entropy_mode == "uniform":
+            return self.delta_s / self.gas_constant
+        return (self.delta_s + self.delta_delta_s) / self.gas_constant
 
     def effective_contact_energy(self, temperature: Optional[float] = None) -> float:
         """Return temperature-dependent effective energy per native contact (kJ/mol).
@@ -531,10 +554,17 @@ class WSMEModel:
         """Compute per-residue entropic log-weights ``Delta S_i / R``."""
         p = self.params
         n_res = self.structure.n_res
+        mode = str(p.entropy_mode).lower()
+        if mode not in VALID_ENTROPY_MODES:
+            raise ValueError(
+                f"entropy_mode must be one of {VALID_ENTROPY_MODES}, got {p.entropy_mode!r}"
+            )
         log_z_std = p.delta_s / p.gas_constant
-        log_z_coil = (p.delta_s + p.delta_delta_s) / p.gas_constant
-
         log_z = np.full(n_res, log_z_std, dtype=np.float64)
+        if mode == "uniform":
+            return log_z
+
+        log_z_coil = (p.delta_s + p.delta_delta_s) / p.gas_constant
         for i in range(n_res):
             rname = self.structure.res_names[i]
             if rname == "PRO":
@@ -549,6 +579,11 @@ class WSMEModel:
         log_z_block = np.zeros(n_blocks, dtype=np.float64)
         np.add.at(log_z_block, self.contact_map.block_ids, self.log_z_res)
         return log_z_block
+
+    def update_entropies(self) -> None:
+        """Recompute cached residue and block entropic log-weights from ``self.params``."""
+        self.log_z_res = self._compute_residue_entropies()
+        self.log_z_block = self._compute_block_entropies()
 
     def _screened_elec_matrix(
         self, temperature: float, level: str = "residue"
@@ -788,7 +823,7 @@ class WSMEModel:
         pref_el = _build_prefix_2d(np.abs(emap))
         pref_s = np.concatenate(([0.0], np.cumsum(log_z_unit)))
         pref_res = np.concatenate(([0], np.cumsum(unit_res_counts)))
-        log_zvalc = (p.delta_s + p.delta_delta_s) / p.gas_constant
+        log_zvalc = p.loop_entropy_log_weight()
 
         # Precompute SSA log-weights: log_ssa[i, e] for 0 <= i <= e < N
         log_ssa = np.full((N, N), -np.inf, dtype=np.float64)

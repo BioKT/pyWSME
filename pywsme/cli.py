@@ -22,6 +22,7 @@ from typing import Optional, Sequence
 import numpy as np
 
 from .model import (
+    VALID_ENTROPY_MODES,
     VALID_LEVELS,
     VALID_METHODS,
     WSMEModel,
@@ -74,6 +75,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--ionic-strength", type=float, default=0.1, help="Ionic strength in M (default: 0.1)."
     )
     p_run.add_argument(
+        "--entropy-mode",
+        choices=VALID_ENTROPY_MODES,
+        default="flavored",
+        help="Residue entropic cost scheme: 'flavored' (Pro/Gly/SS-dependent) or 'uniform' (default: flavored).",
+    )
+    p_run.add_argument(
         "--find-tm",
         action="store_true",
         help="Tune temperature to the folding midpoint Tm before reporting.",
@@ -96,6 +103,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_cmp.add_argument("--temperature", type=float, default=310.0, help="Temperature (K).")
     p_cmp.add_argument("--vdw-energy", type=float, default=-0.098, help="vdW contact energy (kJ/mol).")
+    p_cmp.add_argument(
+        "--entropy-mode",
+        choices=VALID_ENTROPY_MODES,
+        default="flavored",
+        help="Residue entropic cost scheme: 'flavored' or 'uniform' (default: flavored).",
+    )
     p_cmp.add_argument("--out-dir", default=None, help="Directory to write comparison plots & JSON.")
 
     return parser
@@ -110,6 +123,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             vdw_energy=args.vdw_energy,
             temperature=args.temperature,
             ionic_strength=args.ionic_strength,
+            entropy_mode=args.entropy_mode,
         )
         bsize = _parse_block_size(args.block_size)
         if args.level == "block" and bsize == 1:
@@ -145,6 +159,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "n_units": res.n_units,
             "method": res.method,
             "level": res.level,
+            "entropy_mode": params.entropy_mode,
             "block_size": res.block_size,
             "temperature_K": round(T_used, 3),
             "log_z": round(res.log_z, 6),
@@ -176,6 +191,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         params = WSMEParameters(
             vdw_energy=args.vdw_energy,
             temperature=args.temperature,
+            entropy_mode=args.entropy_mode,
         )
         model = WSMEModel.from_pdb(
             args.structure,

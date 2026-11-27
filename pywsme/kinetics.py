@@ -301,7 +301,7 @@ def simulate_transition_paths(
     ps = np.concatenate(([0.0], np.cumsum(log_z_unit))).tolist()
     pr = np.concatenate(([0], np.cumsum(unit_res_counts))).tolist()
     inv_RT = 1.0 / RT
-    log_zvalc = (p.delta_s + p.delta_delta_s) / p.gas_constant
+    log_zvalc = p.loop_entropy_log_weight()
 
     rng = np.random.default_rng(seed)
     from math import exp as exp_fn
