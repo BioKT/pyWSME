@@ -389,3 +389,66 @@ def test_ci2_coupling_free_energy():
     assert np.allclose(c.dg_plus, c.dg_plus.T, equal_nan=True)
     assert np.isfinite(c.mean_dg_plus)
     assert np.isfinite(c.mean_dg_eff)
+
+
+def test_entropy_modes_flavored_vs_uniform(tmp_path):
+    """Verify flavored (Pro/Gly/SS-dependent) and uniform (fixed) entropic schemes."""
+    n_res = 8
+    struct, cmap = _make_synthetic_system(n_res=n_res, block_size=1, seed=21)
+    # Residue 0 = GLY (ss_mask=0), residues 1..6 = ALA (ss_mask=1), residue 7 = PRO (ss_mask=1)
+    cmap.ss_mask[3] = 0  # Make residue 3 a non-H/E/G coil ALA
+
+    p_flav = WSMEParameters(temperature=310.0, entropy_mode="flavored")
+    m_flav = WSMEModel(struct, cmap, params=p_flav)
+    log_std = p_flav.delta_s / p_flav.gas_constant
+    log_coil = (p_flav.delta_s + p_flav.delta_delta_s) / p_flav.gas_constant
+
+    assert np.isclose(m_flav.log_z_res[0], log_coil)   # GLY
+    assert np.isclose(m_flav.log_z_res[1], log_std)    # structured ALA
+    assert np.isclose(m_flav.log_z_res[3], log_coil)   # coil ALA
+    assert np.isclose(m_flav.log_z_res[-1], 0.0)       # PRO
+    assert np.isclose(p_flav.loop_entropy_log_weight(), log_coil)
+
+    p_uni = WSMEParameters(temperature=310.0, entropy_mode="uniform")
+    m_uni = WSMEModel(struct, cmap, params=p_uni)
+    assert np.allclose(m_uni.log_z_res, log_std)
+    assert np.isclose(p_uni.loop_entropy_log_weight(), log_std)
+
+    # Brute-force verification of uniform DSAw/L loop closure
+    res_uni_wl = m_uni.solve("dsawl", level="residue", temperature=310.0)
+    res_flav_wl = m_flav.solve("dsawl", level="residue", temperature=310.0)
+    assert np.isfinite(res_uni_wl.log_z)
+    assert not np.isclose(res_uni_wl.log_z, res_flav_wl.log_z)
+
+    # Switching mode via update_entropies() updates cached weights consistently
+    m_flav.params.entropy_mode = "uniform"
+    m_flav.update_entropies()
+    assert np.allclose(m_flav.log_z_res, m_uni.log_z_res)
+    assert np.isclose(
+        m_flav.solve("exact", level="residue", temperature=310.0).log_z,
+        m_uni.solve("exact", level="residue", temperature=310.0).log_z,
+    )
+
+    with pytest.raises(ValueError, match="entropy_mode"):
+        WSMEParameters(entropy_mode="invalid")
+
+    # CLI --entropy-mode uniform
+    out_json = tmp_path / "ci2_uniform.json"
+    rc = cli_main(
+        [
+            "run",
+            str(DATA_DIR / "CI2.pdb"),
+            "--stride",
+            str(DATA_DIR / "CI2_stride.txt"),
+            "--method",
+            "exact",
+            "--level",
+            "residue",
+            "--entropy-mode",
+            "uniform",
+            "--out-json",
+            str(out_json),
+        ]
+    )
+    assert rc == 0
+    assert '"entropy_mode": "uniform"' in out_json.read_text()
