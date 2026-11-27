@@ -8,6 +8,7 @@ dynamic = ["version"]
 description = "Python implementation of the Wako-Saito-Munoz-Eaton (WSME) statistical-mechanical model of protein folding"
 readme = "README.md"
 license = "GPL-2.0-or-later"
+license-files = ["LICENSE"]
 authors = [
     { name = "David De Sancho", email = "david.desancho@ehu.eus" },
     { name = "Athi N. Naganathan", email = "athi@iitm.ac.in" },
@@ -43,6 +44,11 @@ all = ["mdtraj>=1.9", "pandas>=2.0", "pytest>=7.0"]
 
 [project.scripts]
 pywsme = "pywsme.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/BioKT/pyWSME"
+Repository = "https://github.com/BioKT/pyWSME"
+Issues = "https://github.com/BioKT/pyWSME/issues"
 
 [tool.setuptools.dynamic]
 version = { attr = "pywsme.__version__" }
