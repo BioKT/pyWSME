@@ -20,6 +20,7 @@ from .structure import (
 from .model import (
     VALID_METHODS,
     VALID_LEVELS,
+    CouplingResult,
     WSMEParameters,
     WSMEResult,
     LandscapeMetrics,
@@ -37,9 +38,12 @@ from .plotting import (
     FOLDING_CMAP,
     METHOD_STYLES,
     apply_publication_style,
+    plot_contact_map,
     plot_fes_comparison,
     plot_fes_2d,
     plot_folding_pathway,
+    plot_thermal_melt,
+    plot_transition_paths,
 )
 
 __all__ = [
@@ -56,6 +60,7 @@ __all__ = [
     "build_blocks",
     "VALID_METHODS",
     "VALID_LEVELS",
+    "CouplingResult",
     "WSMEParameters",
     "WSMEResult",
     "LandscapeMetrics",

@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use pyWSME in your research, please cite this software and the foundational WSME literature listed in README.md."
+title: "pyWSME: a unified Python package for Wako-Saito-Munoz-Eaton statistical-mechanical modeling of protein folding"
+type: software
+authors:
+  - family-names: "De Sancho"
+    given-names: "David"
+    affiliation: "University of the Basque Country (UPV/EHU) and Donostia International Physics Center (DIPC)"
+    email: "david.desancho@ehu.eus"
+  - family-names: "Naganathan"
+    given-names: "Athi N."
+    affiliation: "Indian Institute of Technology Madras"
+    email: "athi@iitm.ac.in"
+repository-code: "https://github.com/BioKT/pyWSME"
+license: "GPL-2.0-or-later"
+version: "0.1.0"
+keywords:
+  - protein folding
+  - WSME model
+  - statistical mechanics
+  - free energy landscape
+  - bioinformatics

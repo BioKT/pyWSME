@@ -43,9 +43,41 @@ VALID_LEVELS = ("residue", "block")
 
 @dataclass
 class WSMEParameters:
-    """Thermodynamic parameters for the WSME model.
+    """Thermodynamic parameters for the WSME statistical-mechanical model.
 
-    Defaults match Gopi et al. (2019) / Naganathan ``FesCalc_Block.m``.
+    Default values follow Gopi et al. (2019) and Naganathan's
+    ``FesCalc_Block.m`` parameterization.
+
+    Attributes
+    ----------
+    vdw_energy : float, default=-0.098
+        van der Waals interaction energy per native heavy-atom contact
+        in kJ/mol at ``t_ref``.
+    delta_s : float, default=-0.0145
+        Configurational entropy penalty per structured helical or strand
+        residue in kJ/(mol*K).
+    delta_delta_s : float, default=-0.0060606
+        Excess entropic penalty for glycine and coil/turn residues in
+        kJ/(mol*K).
+    delta_cp : float, default=-0.0003579
+        Heat capacity change per native heavy-atom contact in kJ/(mol*K).
+    t_ref : float, default=385.0
+        Reference temperature for heat-capacity scaling in Kelvin.
+    temperature : float, default=310.0
+        Default simulation temperature in Kelvin.
+    ionic_strength : float, default=0.1
+        Solution ionic strength for Debye-Huckel screening in mol/L (M).
+    dielectric : float, default=29.0
+        Effective dielectric constant (29 for water-soluble proteins,
+        4 for membrane proteins).
+    gas_constant : float, default=0.008314
+        Ideal gas constant :math:`R` in kJ/(mol*K).
+
+    References
+    ----------
+    .. [1] Gopi, S., Aranganathan, A., & Naganathan, A. N. (2019).
+       Thermodynamics and folding landscapes of large proteins from a
+       statistical mechanical model. *Curr. Res. Struct. Biol.*, 1, 6-12.
     """
 
     vdw_energy: float = -0.098
@@ -59,7 +91,18 @@ class WSMEParameters:
     gas_constant: float = 0.008314
 
     def effective_contact_energy(self, temperature: Optional[float] = None) -> float:
-        """Return temperature-dependent effective energy per native contact (kJ/mol)."""
+        """Return temperature-dependent effective energy per native contact (kJ/mol).
+
+        Parameters
+        ----------
+        temperature : float, optional
+            Temperature in Kelvin. Defaults to ``self.temperature``.
+
+        Returns
+        -------
+        float
+            Effective free energy per heavy-atom contact in kJ/mol.
+        """
         T = self.temperature if temperature is None else float(temperature)
         return (
             self.vdw_energy
@@ -69,8 +112,73 @@ class WSMEParameters:
 
 
 @dataclass
+class CouplingResult:
+    """Pairwise thermodynamic coupling free energies from WSME.
+
+    Matches Athi N. Naganathan's ``FesCalc_Block_full.m`` conventions (kJ/mol):
+
+    - Positive coupling: :math:`\\Delta G_+(j, k) = RT \\ln [p(j_f, k_f) / p(j_u, k_f)]`,
+      symmetrized as :math:`(\\Delta G_+ + \\Delta G_+^\\top) / 2`.
+    - Negative coupling: :math:`\\Delta G_-(j, k) = RT \\ln [p(j_f, k_u) / p(j_u, k_u)]`,
+      symmetrized as :math:`(\\Delta G_- + \\Delta G_-^\\top) / 2`.
+    - Effective coupling: :math:`\\Delta G_c(j, k) = RT \\ln [(p(j_u, k_u) p(j_f, k_f)) / (p(j_f, k_u) p(j_u, k_f))] = \\Delta G_+ - \\Delta G_-`.
+    """
+
+    temperature: float
+    p11: np.ndarray
+    dg_plus: np.ndarray
+    dg_minus: np.ndarray
+    dg_eff: np.ndarray
+    residue_dg_plus: np.ndarray
+    residue_dg_minus: np.ndarray
+    residue_dg_eff: np.ndarray
+    mean_dg_plus: float
+    mean_dg_minus: float
+    mean_dg_eff: float
+
+
+@dataclass
 class WSMEResult:
-    """Container for WSME folding landscape and mechanism predictions."""
+    """Container for WSME folding landscape and mechanism predictions.
+
+    Provides object-oriented analysis and plotting methods (``.analyze()``,
+    ``.kramers_rate()``, ``.plot_fes()``, ``.plot_fes_2d()``,
+    ``.plot_pathway()``) directly on the solved ensemble.
+
+    Attributes
+    ----------
+    method : {"ssa", "dsa", "dsawl", "exact"}
+        Solver identifier.
+    level : {"residue", "block"}
+        Resolution at which the ensemble was solved.
+    block_size : int
+        Target block size (1 for residue-level calculations).
+    n_units : int
+        Number of folding units (:math:`N_{\\mathrm{res}}` or
+        :math:`N_{\\mathrm{blocks}}`).
+    temperature : float
+        Temperature in Kelvin.
+    log_z : float
+        Natural logarithm of the total partition function :math:`\\ln Z`.
+    rc : np.ndarray
+        Integer reaction coordinate values :math:`n \\in \\{0, \\dots, N\\}`.
+    rc_fraction : np.ndarray
+        Fractional nativeness :math:`n / N \\in [0, 1]`.
+    fes_1d : np.ndarray
+        1D free-energy profile :math:`F(n)` in kJ/mol shifted so ``min = 0``.
+    residue_prob : np.ndarray
+        Equilibrium native probability per residue, shape ``(n_res,)``.
+    folding_pathway : np.ndarray, optional
+        Residue native probability along the reaction coordinate
+        :math:`p_i(n)`, shape ``(n_res, len(rc))``.
+    fes_2d : np.ndarray, optional
+        2D free-energy surface :math:`F(n_N, n_C)` in kJ/mol.
+    approximation_stats : dict, optional
+        Microstate counts and partition-function fractions by approximation
+        class (unfolded, SSA, DSA, DSAw/L).
+    wall_time_s : float
+        Wall-clock solver runtime in seconds.
+    """
 
     method: str
     level: str
@@ -86,11 +194,114 @@ class WSMEResult:
     fes_2d: Optional[np.ndarray] = None
     approximation_stats: Optional[Dict[str, float]] = None
     wall_time_s: float = 0.0
+    coupling: Optional[CouplingResult] = None
+
+    def analyze(self, gas_constant: float = 0.008314) -> "LandscapeMetrics":
+        """Extract two-state classification, barriers, and basin populations.
+
+        Parameters
+        ----------
+        gas_constant : float, default=0.008314
+            Ideal gas constant :math:`R` in kJ/(mol*K).
+
+        Returns
+        -------
+        LandscapeMetrics
+            Quantitative thermodynamic and barrier descriptors.
+        """
+        return analyze_landscape(self, gas_constant=gas_constant)
+
+    def kramers_rate(
+        self, d0: float = 2.0e8, gas_constant: float = 0.008314
+    ) -> float:
+        """Compute the 1D diffusive Kramers/Szabo folding rate :math:`\\ln k_f`.
+
+        Parameters
+        ----------
+        d0 : float, default=2.0e8
+            Effective diffusion prefactor :math:`D_0` in :math:`\\mathrm{s}^{-1}`.
+        gas_constant : float, default=0.008314
+            Ideal gas constant :math:`R` in kJ/(mol*K).
+
+        Returns
+        -------
+        float
+            Natural logarithm of the folding rate :math:`\\ln(k_f / \\mathrm{s}^{-1})`.
+        """
+        return kramers_log_folding_rate(self, d0=d0, gas_constant=gas_constant)
+
+    def plot_fes(self, **kwargs):
+        """Plot the 1D free-energy profile :math:`F(n/N)`.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            Generated 1D free-energy figure.
+        """
+        from .plotting import plot_fes_comparison
+
+        label = f"{self.method.upper()} ({self.level}, N={self.n_units})"
+        return plot_fes_comparison({label: self}, **kwargs)
+
+    def plot_fes_2d(self, **kwargs):
+        """Plot the 2D :math:`(n_N, n_C)` free-energy surface.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            Generated 2D free-energy surface figure.
+        """
+        from .plotting import plot_fes_2d
+
+        return plot_fes_2d(self, **kwargs)
+
+    def plot_pathway(self, **kwargs):
+        """Plot the residue-resolved folding probability map :math:`p_i(n/N)`.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            Generated pathway heatmap figure.
+        """
+        from .plotting import plot_folding_pathway
+
+        return plot_folding_pathway(self, **kwargs)
 
 
 @dataclass
 class LandscapeMetrics:
-    """Quantitative descriptors extracted from a 1D WSME free energy profile."""
+    """Quantitative descriptors extracted from a 1D WSME free-energy profile.
+
+    Attributes
+    ----------
+    temperature : float
+        Temperature in Kelvin.
+    is_two_state : bool
+        ``True`` if distinct unfolded/intermediate and folded minima separated
+        by an interior barrier were detected.
+    rc_unfolded : int
+        Reaction coordinate of the unfolded (or intermediate) minimum.
+    rc_ts : int
+        Reaction coordinate of the main transition-state barrier.
+    rc_folded : int
+        Reaction coordinate of the folded minimum.
+    barrier_kj : float
+        Symmetrized barrier height in kJ/mol.
+    barrier_kt : float
+        Symmetrized barrier height in units of :math:`RT`.
+    p_unfolded : float
+        Equilibrium population in the unfolded basin.
+    p_folded : float
+        Equilibrium population in the folded basin.
+    mean_nativeness : float
+        Equilibrium mean fractional nativeness :math:`\\langle n \\rangle / N`.
+    delta_g_uf_kj : float
+        Folding free energy :math:`\\Delta G_{U\\to F} = -RT\\ln(P_F/P_U)` in kJ/mol.
+    barrier_fold_kj : float
+        Directional folding barrier :math:`F(n^\\ddagger) - F(n_U)` in kJ/mol.
+    barrier_unfold_kj : float
+        Directional unfolding barrier :math:`F(n^\\ddagger) - F(n_F)` in kJ/mol.
+    """
 
     temperature: float
     is_two_state: bool
@@ -410,6 +621,7 @@ class WSMEModel:
         compute_pathway: bool = True,
         compute_2d: bool = True,
         include_unfolded: bool = True,
+        compute_coupling: bool = False,
     ) -> WSMEResult:
         """Unified solver interface for all WSME approximations and levels.
 
@@ -428,9 +640,18 @@ class WSMEModel:
         include_unfolded : bool, default=True
             Include the all-unfolded microstate (:math:`n=0`, weight 1) in
             SSA/DSA/DSAwL so ``rc`` spans ``0..N`` consistently with ``exact``.
+        compute_coupling : bool, default=False
+            Compute pairwise and per-residue thermodynamic coupling free
+            energies (:math:`\\Delta G_+`, :math:`\\Delta G_-`,
+            :math:`\\Delta G_c`) for SSA/DSA/DSAwL solvers.
         """
         m = method.lower()
         if m == "exact":
+            if compute_coupling:
+                raise NotImplementedError(
+                    "compute_coupling=True is currently supported for truncated "
+                    "solvers ('ssa', 'dsa', 'dsawl')."
+                )
             return self.solve_exact(
                 temperature=temperature,
                 level=level,
@@ -444,6 +665,7 @@ class WSMEModel:
                 compute_pathway=compute_pathway,
                 compute_2d=compute_2d,
                 include_unfolded=include_unfolded,
+                compute_coupling=compute_coupling,
             )
         if m == "dsa":
             return self.solve_dsa(
@@ -452,6 +674,7 @@ class WSMEModel:
                 compute_pathway=compute_pathway,
                 compute_2d=compute_2d,
                 include_unfolded=include_unfolded,
+                compute_coupling=compute_coupling,
             )
         if m in ("dsawl", "dsa_wl", "block_wsme"):
             return self.solve_dsawl(
@@ -460,6 +683,7 @@ class WSMEModel:
                 compute_pathway=compute_pathway,
                 compute_2d=compute_2d,
                 include_unfolded=include_unfolded,
+                compute_coupling=compute_coupling,
             )
         raise ValueError(f"method must be one of {VALID_METHODS}, got {method!r}")
 
@@ -470,6 +694,7 @@ class WSMEModel:
         compute_pathway: bool = True,
         compute_2d: bool = True,
         include_unfolded: bool = True,
+        compute_coupling: bool = False,
     ) -> WSMEResult:
         """Solve the Single Sequence Approximation (SSA)."""
         return self._solve_truncated(
@@ -481,6 +706,7 @@ class WSMEModel:
             compute_pathway=compute_pathway,
             compute_2d=compute_2d,
             include_unfolded=include_unfolded,
+            compute_coupling=compute_coupling,
         )
 
     def solve_dsa(
@@ -490,6 +716,7 @@ class WSMEModel:
         compute_pathway: bool = True,
         compute_2d: bool = True,
         include_unfolded: bool = True,
+        compute_coupling: bool = False,
     ) -> WSMEResult:
         """Solve the Double Sequence Approximation (SSA + DSA, no loop closure)."""
         return self._solve_truncated(
@@ -501,6 +728,7 @@ class WSMEModel:
             compute_pathway=compute_pathway,
             compute_2d=compute_2d,
             include_unfolded=include_unfolded,
+            compute_coupling=compute_coupling,
         )
 
     def solve_dsawl(
@@ -510,6 +738,7 @@ class WSMEModel:
         compute_pathway: bool = True,
         compute_2d: bool = True,
         include_unfolded: bool = True,
+        compute_coupling: bool = False,
     ) -> WSMEResult:
         """Solve the Double Sequence Approximation with Loop closure (SSA + DSA + DSAw/L)."""
         return self._solve_truncated(
@@ -521,6 +750,7 @@ class WSMEModel:
             compute_pathway=compute_pathway,
             compute_2d=compute_2d,
             include_unfolded=include_unfolded,
+            compute_coupling=compute_coupling,
         )
 
     def _solve_truncated(
@@ -534,6 +764,7 @@ class WSMEModel:
         compute_pathway: bool,
         compute_2d: bool,
         include_unfolded: bool,
+        compute_coupling: bool = False,
     ) -> WSMEResult:
         """Streaming O(N^2)-memory vectorized engine for SSA, DSA, and DSAw/L."""
         t0 = time.perf_counter()
@@ -601,6 +832,25 @@ class WSMEModel:
         fes_2d_flat = (
             np.zeros((hv + 1) * stride_2d, dtype=np.float64) if compute_2d else None
         )
+        diff_diag = (
+            np.zeros((N + 1, N + 1), dtype=np.float64) if compute_coupling else None
+        )
+        diff_cross = (
+            np.zeros((N + 1, N + 1), dtype=np.float64) if compute_coupling else None
+        )
+
+        def _add_rect_2d(
+            arr: np.ndarray,
+            r1: np.ndarray,
+            r2: np.ndarray,
+            c1: np.ndarray,
+            c2: np.ndarray,
+            w: np.ndarray,
+        ) -> None:
+            np.add.at(arr, (r1, c1), w)
+            np.add.at(arr, (r1, c2 + 1), -w)
+            np.add.at(arr, (r2 + 1, c1), -w)
+            np.add.at(arr, (r2 + 1, c2 + 1), w)
 
         z_ssa_scaled = 0.0
         z_dsa_scaled = 0.0
@@ -619,6 +869,9 @@ class WSMEModel:
                 diff_unit[:] *= factor
             if fes_2d_flat is not None:
                 fes_2d_flat[:] *= factor
+            if diff_diag is not None:
+                diff_diag[:] *= factor
+                diff_cross[:] *= factor
             z_ssa_scaled *= factor
             z_dsa_scaled *= factor
             z_dsawl_scaled *= factor
@@ -647,6 +900,8 @@ class WSMEModel:
             fes_2d_flat += np.bincount(
                 idx_2d, weights=w_ssa, minlength=(hv + 1) * stride_2d
             )
+        if diff_diag is not None:
+            _add_rect_2d(diff_diag, ssa_i, ssa_e, ssa_i, ssa_e, w_ssa)
 
         # 2. DSA and DSAw/L streaming chunks over (i1, e1)
         if include_dsa and N >= 3:
@@ -714,11 +969,13 @@ class WSMEModel:
                     n_states_dsa += len(j1)
 
                     b_n = np.bincount(n_tot, weights=w_dsa, minlength=N + 1)
+                    b_j1_dsa = np.bincount(j1, weights=w_dsa, minlength=N + 1)
+                    b_e2_dsa = np.bincount(e2 + 1, weights=w_dsa, minlength=N + 1)
                     z_by_n += b_n
                     unit_occ_1d[i1] += sum_w_dsa
                     unit_occ_1d[e1 + 1] -= sum_w_dsa
-                    unit_occ_1d += np.bincount(j1, weights=w_dsa, minlength=N + 1)
-                    unit_occ_1d -= np.bincount(e2 + 1, weights=w_dsa, minlength=N + 1)
+                    unit_occ_1d += b_j1_dsa
+                    unit_occ_1d -= b_e2_dsa
 
                     if diff_unit is not None:
                         diff_unit[i1] += b_n
@@ -732,6 +989,16 @@ class WSMEModel:
                             idx_2d, weights=w_dsa, minlength=(hv + 1) * stride_2d
                         )
 
+                    if diff_diag is not None:
+                        diff_diag[i1, i1] += sum_w_dsa
+                        diff_diag[i1, e1 + 1] -= sum_w_dsa
+                        diff_diag[e1 + 1, i1] -= sum_w_dsa
+                        diff_diag[e1 + 1, e1 + 1] += sum_w_dsa
+                        _add_rect_2d(diff_diag, j1, e2, j1, e2, w_dsa)
+                        delta_j = b_j1_dsa - b_e2_dsa
+                        diff_cross[i1] += delta_j
+                        diff_cross[e1 + 1] -= delta_j
+
                     # Accumulate DSAw/L
                     if lw_wl is not None:
                         w_wl = np.exp(lw_wl - scale)
@@ -741,13 +1008,13 @@ class WSMEModel:
 
                         n_tot_h = n_tot[has_inter]
                         b_n_wl = np.bincount(n_tot_h, weights=w_wl, minlength=N + 1)
+                        b_j1_wl = np.bincount(j1_h, weights=w_wl, minlength=N + 1)
+                        b_e2_wl = np.bincount(e2_h + 1, weights=w_wl, minlength=N + 1)
                         z_by_n += b_n_wl
                         unit_occ_1d[i1] += sum_w_wl
                         unit_occ_1d[e1 + 1] -= sum_w_wl
-                        unit_occ_1d += np.bincount(j1_h, weights=w_wl, minlength=N + 1)
-                        unit_occ_1d -= np.bincount(
-                            e2_h + 1, weights=w_wl, minlength=N + 1
-                        )
+                        unit_occ_1d += b_j1_wl
+                        unit_occ_1d -= b_e2_wl
 
                         if diff_unit is not None:
                             diff_unit[i1] += b_n_wl
@@ -762,6 +1029,16 @@ class WSMEModel:
                             fes_2d_flat += np.bincount(
                                 idx_2d_h, weights=w_wl, minlength=(hv + 1) * stride_2d
                             )
+
+                        if diff_diag is not None:
+                            diff_diag[i1, i1] += sum_w_wl
+                            diff_diag[i1, e1 + 1] -= sum_w_wl
+                            diff_diag[e1 + 1, i1] -= sum_w_wl
+                            diff_diag[e1 + 1, e1 + 1] += sum_w_wl
+                            _add_rect_2d(diff_diag, j1_h, e2_h, j1_h, e2_h, w_wl)
+                            delta_j_wl = b_j1_wl - b_e2_wl
+                            diff_cross[i1] += delta_j_wl
+                            diff_cross[e1 + 1] -= delta_j_wl
 
         z_tot_scaled = float(np.sum(z_by_n))
         log_z_total = float(scale + np.log(z_tot_scaled))
@@ -817,6 +1094,51 @@ class WSMEModel:
             "frac_z_dsawl": float(z_dsawl_scaled / z_tot_scaled),
         }
 
+        coupling: Optional[CouplingResult] = None
+        if diff_diag is not None:
+            occ_diag = np.cumsum(np.cumsum(diff_diag, axis=0), axis=1)[:N, :N]
+            occ_cross = np.cumsum(np.cumsum(diff_cross, axis=0), axis=1)[:N, :N]
+            p11 = np.clip((occ_diag + occ_cross + occ_cross.T) / z_tot_scaled, 0.0, 1.0)
+
+            p_f = unit_eq_prob
+            p10 = np.clip(p_f[:, np.newaxis] - p11, 0.0, 1.0)
+            p01 = np.clip(p_f[np.newaxis, :] - p11, 0.0, 1.0)
+            p00 = np.clip(
+                1.0 - p_f[:, np.newaxis] - p_f[np.newaxis, :] + p11, 0.0, 1.0
+            )
+
+            with np.errstate(divide="ignore", invalid="ignore"):
+                chi_plus = RT * np.log(p11 / p01)
+                chi_minus = RT * np.log(p10 / p00)
+                dg_eff = RT * np.log((p00 * p11) / (p10 * p01))
+                dg_plus = 0.5 * (chi_plus + chi_plus.T)
+                dg_minus = 0.5 * (chi_minus + chi_minus.T)
+            for mat in (dg_plus, dg_minus, dg_eff):
+                np.fill_diagonal(mat, np.nan)
+                mat[~np.isfinite(mat)] = np.nan
+
+            with np.errstate(all="ignore"):
+                unit_dg_plus = np.nanmean(dg_plus, axis=1)
+                unit_dg_minus = np.nanmean(dg_minus, axis=1)
+                unit_dg_eff = np.nanmean(dg_eff, axis=1)
+                mean_dg_plus = float(np.nanmean(dg_plus))
+                mean_dg_minus = float(np.nanmean(dg_minus))
+                mean_dg_eff = float(np.nanmean(dg_eff))
+
+            coupling = CouplingResult(
+                temperature=T,
+                p11=p11,
+                dg_plus=dg_plus,
+                dg_minus=dg_minus,
+                dg_eff=dg_eff,
+                residue_dg_plus=unit_dg_plus[unit_to_res],
+                residue_dg_minus=unit_dg_minus[unit_to_res],
+                residue_dg_eff=unit_dg_eff[unit_to_res],
+                mean_dg_plus=mean_dg_plus,
+                mean_dg_minus=mean_dg_minus,
+                mean_dg_eff=mean_dg_eff,
+            )
+
         return WSMEResult(
             method=method_name,
             level=level,
@@ -832,6 +1154,7 @@ class WSMEModel:
             fes_2d=fes_2d,
             approximation_stats=stats,
             wall_time_s=time.perf_counter() - t0,
+            coupling=coupling,
         )
 
     def solve_exact(
@@ -1330,3 +1653,25 @@ class WSMEModel:
             self.params.vdw_energy = eps_cal
             self.params.temperature = float(temperature)
         return eps_cal, res_cal, met_cal
+
+    def simulate_transition_paths(self, **kwargs):
+        """Sample folding transition paths via Gillespie KMC on this WSME model.
+
+        Convenience wrapper around :func:`pywsme.kinetics.simulate_transition_paths`.
+
+        Parameters
+        ----------
+        **kwargs
+            Keyword arguments forwarded to
+            :func:`pywsme.kinetics.simulate_transition_paths` (e.g., ``level``,
+            ``temperature``, ``n_paths``, ``max_steps``, ``seed``).
+
+        Returns
+        -------
+        TransitionPathResult
+            Transition-path time distribution, mechanism formation orders, and
+            time-rescaled residue folding profiles.
+        """
+        from .kinetics import simulate_transition_paths
+
+        return simulate_transition_paths(self, **kwargs)
