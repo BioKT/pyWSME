@@ -29,8 +29,8 @@ $$C_p^{\\mathrm{ex}}(T) = T \\frac{\\partial^2 \\big(R T \\ln Z(T)\\big)}{\\part
 In this tutorial, we demonstrate how to calibrate `pyWSME` energetics ($\\varepsilon_{\\mathrm{vdW}}$ and $\\Delta S$) directly against heat capacity profiles across **three contrasting folding regimes**:
 
 1. **Villin HP35 (`1YRF`, 35 aa)** — Fast-folding, low-barrier three-helix bundle; experimental DSC digitized from Henry, Best & Eaton (*PNAS*, 2013, Fig. 2C).
-2. **pfACBP (`pfACBP16mod1.pdb`, 90 aa)** — *"Quite two-state-like without being two-state"*; experimental DSC (`A16.dat`) with measurement uncertainties from Naganathan *et al.* (*Biochemistry*, 2023, `10.1021/acs.biochem.3c00449`).
-3. **CI2 I76V (`CI2.pdb`, 65 aa)** — Canonical cooperative two-state folder; experimental baseline-subtracted DSC excess $C_p^{\\mathrm{ex}}(T)$ of the I76V mutant ($T_m = 65.2\\,^\\circ\\mathrm{C}$, $\\Delta H_{\\mathrm{cal}} = 61.9\\text{ kcal mol}^{-1}$) digitized from Jackson & Fersht (*Biochemistry*, 1993, Fig. 3B).
+2. **pfACBP (`pfACBP16mod1.pdb`, 90 aa)** — *"Quite two-state-like without being two-state"*; experimental DSC (`A16.dat`) with measurement uncertainties from Dani *et al.* (*Biochemistry*, 2023, `10.1021/acs.biochem.3c00449`).
+3. **CI2 I76V (`CI2.pdb`, 65 aa)** — Canonical cooperative two-state folder; experimental baseline-subtracted DSC excess $C_p^{\\mathrm{ex}}(T)$ of the I76V mutant ($T_m = 65.2\\,^\\circ\\mathrm{C}$, $\\Delta H_{\\mathrm{cal}} = 61.9\\text{ kcal mol}^{-1}$) digitized from Jackson *et al.* (*Biochemistry*, 1993, Fig. 3B).
 """
     ),
     code(
@@ -164,7 +164,7 @@ print(f"  DSC R^2 = {fit_acbp['r2']:.4f}, reduced chi^2 = {fit_acbp['chi2_red']:
 print(f"  At Tm = {fit_acbp['T_peak']:.1f} K: barrier = {met_acbp.barrier_kj:.2f} kJ/mol ({met_acbp.barrier_kt:.2f} RT)")
 """
     ),
-    md("## 4.3 Example 3: CI2 I76V (`CI2.pdb`, Jackson & Fersht 1993 Fig. 3B)"),
+    md("## 4.3 Example 3: CI2 I76V (`CI2.pdb`, Jackson *et al.* 1993 Fig. 3B)"),
     code(
         """
 dsc_ci2 = pd.read_csv("data/jackson1993_ci2_i76v_dsc.csv")
@@ -179,7 +179,7 @@ m_ci2 = WSMEModel.from_pdb(
     block_size=1,
     params=WSMEParameters(delta_cp=0.0),
 )
-# Subtract the unfolded-state heat-capacity step (matching Jackson & Fersht Fig. 3A interpolative baseline)
+# Subtract the unfolded-state heat-capacity step (matching Jackson et al. 1993 Fig. 3A interpolative baseline)
 fit_ci2 = fit_dsc_cp(
     m_ci2, T_ci2, cp_ci2, method="exact", level="residue", baseline_mode="step", n_grid=51
 )
