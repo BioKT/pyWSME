@@ -73,7 +73,6 @@ from pywsme import WSMEModel, plot_thermal_melt
 
 model = WSMEModel.from_pdb(
     "../tests/data/CI2.pdb",
-    stride_path="../tests/data/CI2_stride.txt",
     block_size=2,
 )
 print(f"Sequence ({model.structure.n_res} aa): {model.structure.sequence}")
@@ -86,7 +85,7 @@ print(f"Electrostatic pairs: {len(model.contact_map.elec_pairs)}, Blocks (L=2): 
         """
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(8.8, 3.6))
 model.contact_map.plot(level="residue", ax=ax1, title="CI2 Residue Contact Map (N=65)")
-model.contact_map.plot(level="block", ax=ax2, title="CI2 Block Contact Map (L=2, N_b=30)")
+model.contact_map.plot(level="block", ax=ax2, title="CI2 Block Contact Map (L=2, N_b=31)")
 plt.tight_layout()
 plt.show()
 """
@@ -173,7 +172,7 @@ from pywsme import WSMEModel, VALID_METHODS, METHOD_STYLES, apply_publication_st
 apply_publication_style()
 
 proteins = [
-    ("CI2", "../tests/data/CI2.pdb", "../tests/data/CI2_stride.txt", None, 2),
+    ("CI2", "../tests/data/CI2.pdb", None, None, 2),
     ("FynSH3", "../tests/data/1NYF.pdb", None, None, 2),
     ("AdK", "../tests/data/4AKE.pdb", None, "A", 3),
 ]
