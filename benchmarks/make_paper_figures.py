@@ -8,15 +8,15 @@ Generate the two publication figures for the pyWSME Bioinformatics Applications 
       * Row 2: single-residue (L=1) 1D FES for SSA, DSA, DSAw/L, Exact 2^N
       * Row 3: block-WSME (L=2, 2, 3) 1D FES for SSA, DSA, DSAw/L, Exact 2^N
 
-- Figure 2 (fig2_villin_tp_mechanisms.pdf):
-    Vertical 2x2 + full-width bottom row layout on Villin HP35 (2F4K, 35 aa,
-    calibrated to Tm_exp = 361 K, N_TP = 1000):
-      * (A) VMD/Tachyon cartoon of Villin HP35
-      * (B) Representative Gillespie KMC folding trajectory n(t)/N
-      * (C) Transition-path time distribution P(t_TP)
-      * (D) Fraction of TPs by helix formation order
-      * (E) Full-width time-rescaled residue folding profile P_i(t/t_TP) with
-            pre-TP unfolded baseline and VMD-colored SS sidebar
+- Figure 2 (fig2_villin_tp_mechanisms.pdf; analysis copy benchmarks/output/villin_tp_mechanisms_v2.pdf):
+    Villin HP35 with ONE parameter set, from the Notebook 4 DSC fit
+    (pywsme.fit_dsc_cp; 1YRF, pH 5.0, block L=2, dsawl, two-line baseline):
+      * (A) VMD/Tachyon cartoon of 1YRF
+      * (B) DSC excess heat capacity fit (Henry et al. 2013 Fig. 2C data)
+      * (C) Representative block-level Gillespie KMC trajectory n(t)/N_b at the model Tm
+      * (D) Transition-path time distribution P(t_TP), mean with 95% bootstrap CI
+      * (E) Fraction of TPs by helix formation order with 95% bootstrap CI
+      * (F) Time-rescaled residue folding profile P_i(t/t_TP) with pre-TP baseline
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from pywsme import (
     apply_publication_style,
     detect_ss_elements,
 )
+from pywsme.plotting import FOLDING_CMAP
 
 from render_vmd_cartoons import _render_vmd_protein, _write_pca_aligned_pdb
 
@@ -52,9 +53,11 @@ PROTEINS = [
         "name": "CI2",
         "fold": r"$\alpha/\beta$",
         "pdb": DATA_DIR / "CI2.pdb",
-        "stride": DATA_DIR / "CI2_stride.txt",
+        "stride": None,
         "chain": None,
         "block_size": 2,
+        "zoom": 1.25,
+        "rot_xyz": (-35.0, 30.0, 0.0),
     },
     {
         "id": "FynSH3",
@@ -64,6 +67,8 @@ PROTEINS = [
         "stride": None,
         "chain": None,
         "block_size": 2,
+        "zoom": 1.25,
+        "rot_xyz": (0.0, 180.0, 0.0),
     },
     {
         "id": "AdK",
@@ -73,19 +78,21 @@ PROTEINS = [
         "stride": None,
         "chain": "A",
         "block_size": 3,
+        "zoom": 1.20,
+        "rot_xyz": (0.0, 180.0, 0.0),
     },
 ]
 
 
-def build_unified_fig1() -> None:
+def build_unified_fig1(rerender_vmd: bool = False) -> None:
     """Build unified Figure 1 with larger PMF fonts and cartoons reaching left of y-axis."""
     apply_publication_style()
     mpl.rcParams.update(
         {
-            "axes.labelsize": 11.2,
-            "xtick.labelsize": 9.8,
-            "ytick.labelsize": 9.8,
-            "legend.fontsize": 10.5,
+            "axes.labelsize": 13.0,
+            "xtick.labelsize": 11.4,
+            "ytick.labelsize": 11.4,
+            "legend.fontsize": 12.2,
         }
     )
 
@@ -94,23 +101,38 @@ def build_unified_fig1() -> None:
         (r["protein"], r["level"], r["method"]): r["tm_K"] for r in summary
     }
 
-    fig = plt.figure(figsize=(10.2, 6.7))
-    outer = gridspec.GridSpec(
+    fig = plt.figure(figsize=(10.6, 9.2))
+    # Separate top GridSpec (Row 0: cartoons + contact maps) and bottom GridSpec
+    # (Rows 1-3: Residue FES, Block FES, Folding pathway) so the solver legend sits
+    # cleanly between the structures and the free-energy panels.
+    gs_top = gridspec.GridSpec(
+        1,
+        3,
+        figure=fig,
+        wspace=0.27,
+        left=0.082,
+        right=0.912,
+        top=0.938,
+        bottom=0.775,
+    )
+    gs_bot = gridspec.GridSpec(
         3,
         3,
         figure=fig,
-        height_ratios=[0.74, 1.0, 1.0],
-        hspace=0.26,
-        wspace=0.25,
-        left=0.075,
-        right=0.985,
-        top=0.895,
-        bottom=0.08,
+        height_ratios=[1.0, 1.0, 1.0],
+        hspace=0.38,
+        wspace=0.27,
+        left=0.082,
+        right=0.912,
+        top=0.688,
+        bottom=0.070,
     )
 
-    row_labels = [["A", "B", "C"], ["D", "E", "F"], ["G", "H", "I"]]
+    row_labels = [["A", "B", "C"], ["D", "E", "F"], ["G", "H", "I"], ["J", "K", "L"]]
     legend_handles = None
     legend_labels = None
+    im_fpath = None
+    ax_fpath_last = None
 
     for col, prot in enumerate(PROTEINS):
         pid = prot["id"]
@@ -126,12 +148,24 @@ def build_unified_fig1() -> None:
         bsize = cmap.block_size
 
         # --- Row 0: VMD cartoon (reaching left of PMF y-axis) + split contact map ---
+        vmd_png = VMD_DIR / f"{pid}.png"
+        if rerender_vmd or not vmd_png.exists():
+            VMD_DIR.mkdir(parents=True, exist_ok=True)
+            aligned_pdb = VMD_DIR / f"{pid}_aligned.pdb"
+            _write_pca_aligned_pdb(prot["pdb"], aligned_pdb, chain=prot["chain"])
+            _render_vmd_protein(
+                aligned_pdb,
+                VMD_DIR / pid,
+                zoom=prot["zoom"],
+                rot_xyz=prot["rot_xyz"],
+            )
+
         inner = gridspec.GridSpecFromSubplotSpec(
-            1, 2, subplot_spec=outer[0, col], width_ratios=[1.12, 0.98], wspace=0.04
+            1, 2, subplot_spec=gs_top[0, col], width_ratios=[1.12, 0.98], wspace=0.04
         )
         ax_img = fig.add_subplot(inner[0, 0])
-        img = imread(VMD_DIR / f"{pid}.png")
-        ax_img.imshow(img)
+        img = imread(vmd_png)
+        ax_img.imshow(img, interpolation="antialiased")
         ax_img.axis("off")
 
         # Shift cartoon left so it extends slightly beyond the PMF y-axis
@@ -172,7 +206,7 @@ def build_unified_fig1() -> None:
             0.94,
             "Res",
             transform=ax_cm.transAxes,
-            fontsize=7.6,
+            fontsize=8.8,
             color="#154360",
             fontweight="bold",
             va="top",
@@ -183,7 +217,7 @@ def build_unified_fig1() -> None:
             0.06,
             f"Blk $L={bsize}$",
             transform=ax_cm.transAxes,
-            fontsize=7.6,
+            fontsize=8.8,
             color="#154360",
             fontweight="bold",
             ha="right",
@@ -191,22 +225,26 @@ def build_unified_fig1() -> None:
             bbox={"facecolor": "white", "alpha": 0.82, "edgecolor": "none", "pad": 0.8},
         )
 
-        pos_l = ax_img.get_position()
         pos_r = ax_cm.get_position()
-        x_mid = 0.5 * (pos_l.x0 + pos_r.x1)
+        col_x0 = gs_bot[0, col].get_position(fig).x0
+        header_txt = (
+            f"{row_labels[0][col]}  Adenylate Kinase (4AKE, {n_res} aa)"
+            if pid == "AdK"
+            else f"{row_labels[0][col]}  {prot['name']} ({n_res} aa, {prot['fold']})"
+        )
         fig.text(
-            x_mid,
-            pos_r.y1 + 0.015,
-            f"{row_labels[0][col]}  {prot['name']} ({n_res} aa, {prot['fold']})",
-            ha="center",
+            col_x0,
+            pos_r.y1 + 0.014,
+            header_txt,
+            ha="left",
             va="bottom",
-            fontsize=10.2,
+            fontsize=12.2,
             fontweight="bold",
         )
 
-        # --- Rows 1 & 2: single-residue and block 1D FES ---
+        # --- Rows 1 & 2 (gs_bot rows 0 & 1): single-residue and block 1D FES ---
         for row_idx, level in enumerate(("residue", "block"), start=1):
-            ax = fig.add_subplot(outer[row_idx, col])
+            ax = fig.add_subplot(gs_bot[row_idx - 1, col])
             y_tops = []
             for method in VALID_METHODS:
                 t_m = tm_lookup[(pid, level, method)]
@@ -246,31 +284,68 @@ def build_unified_fig1() -> None:
                 if level == "residue"
                 else f"Block ($L={bsize}, N_b={n_blk}$)"
             )
-            ax.text(
-                0.03,
-                0.95,
+            ax.set_title(
                 f"{row_labels[row_idx][col]}  {tag}",
-                transform=ax.transAxes,
-                fontsize=9.4,
+                loc="left",
+                fontsize=12.2,
                 fontweight="bold",
-                va="top",
-                bbox={"facecolor": "white", "alpha": 0.80, "edgecolor": "none", "pad": 1.4},
+                pad=6,
             )
-            if row_idx == 1:
-                ax.set_xticklabels([])
-            else:
-                ax.set_xlabel("Fraction of native units ($n / N$)")
+            ax.set_xticklabels([])
             if col == 0:
-                ax.set_ylabel(r"Free energy at $T_m$ (kJ mol$^{-1}$)")
+                ax.set_ylabel(r"Free energy (kJ mol$^{-1}$)")
 
+        # --- Row 3 (gs_bot row 2): Residue folding probability map F_path = p_i(n) ---
+        ax_fp = fig.add_subplot(gs_bot[2, col])
+        t_m_blk = tm_lookup[(pid, "block", "dsawl")]
+        res_fp = model.solve(
+            "dsawl",
+            level="block",
+            temperature=t_m_blk,
+            compute_pathway=True,
+            compute_2d=False,
+        )
+        im_fpath = ax_fp.imshow(
+            res_fp.folding_pathway,
+            origin="lower",
+            aspect="auto",
+            extent=[0.0, 1.0, 0.5, n_res + 0.5],
+            cmap=FOLDING_CMAP,
+            vmin=0.0,
+            vmax=1.0,
+            interpolation="nearest",
+        )
+        ax_fp.set_xlim(0.0, 1.0)
+        ax_fp.set_ylim(0.5, n_res + 0.5)
+        ax_fp.set_xlabel("Fraction of native units ($n / N$)")
+        if col == 0:
+            ax_fp.set_ylabel("Residue index")
+        ax_fp.set_title(
+            f"{row_labels[3][col]}  " + r"Folding pathway $p_i(n)$",
+            loc="left",
+            fontsize=12.2,
+            fontweight="bold",
+            pad=6,
+        )
+        ax_fpath_last = ax_fp
+
+    # Shared colorbar alongside Row 3 (F_path)
+    pos_fp = ax_fpath_last.get_position()
+    cax_fp = fig.add_axes([pos_fp.x1 + 0.012, pos_fp.y0, 0.014, pos_fp.height])
+    cb_fp = fig.colorbar(im_fpath, cax=cax_fp)
+    cb_fp.set_ticks([0.0, 0.5, 1.0])
+    cb_fp.ax.tick_params(labelsize=11.0)
+    cb_fp.ax.set_title(r"$p_i(n)$", fontsize=11.8, pad=6)
+
+    # Solver legend placed below cartoons/contact maps and above FES panels
     fig.legend(
         legend_handles,
         legend_labels,
-        loc="upper center",
-        bbox_to_anchor=(0.52, 0.985),
+        loc="center",
+        bbox_to_anchor=(0.50, 0.738),
         ncol=4,
         frameon=False,
-        fontsize=10.5,
+        fontsize=12.2,
     )
 
     for dest in (OUT_DIR, MANUSCRIPT_FIG_DIR):
@@ -280,38 +355,136 @@ def build_unified_fig1() -> None:
     print("Saved unified fig1_fes_comparison.pdf/.png")
 
 
-def build_villin_tp_fig2(force_rerun: bool = False) -> None:
-    """Build vertical 2x2 + full-width bottom row Figure 2 on Villin HP35 (2F4K)."""
+def _bootstrap_tp_stats(tp_times, mech_counts, n_boot=2000, seed=0):
+    """95% bootstrap intervals for mean t_TP and the formation-order fractions.
+
+    Transition paths are treated as independent draws: t_TP is resampled with
+    replacement and the order counts are resampled multinomially, which is the
+    same as resampling paths.
+    """
+    rng = np.random.default_rng(seed)
+    tp_times = np.asarray(tp_times, dtype=np.float64)
+    n = len(tp_times)
+    means = np.array([rng.choice(tp_times, n, replace=True).mean() for _ in range(n_boot)])
+    keys = list(mech_counts.keys())
+    counts = np.array([mech_counts[k] for k in keys], dtype=np.float64)
+    frac = counts / counts.sum()
+    boot = rng.multinomial(int(counts.sum()), frac, size=n_boot) / counts.sum()
+    lo, hi = np.percentile(boot, [2.5, 97.5], axis=0)
+    # Fraction of TPs in which each helix forms first (same bootstrap samples)
+    helices = sorted({k[0] for k in keys})
+    first = {h: np.array([k[0] == h for k in keys], dtype=np.float64) for h in helices}
+    first_boot = {h: boot @ m for h, m in first.items()}
+    return {
+        "mean_t_tp": float(tp_times.mean()),
+        "mean_t_tp_ci95": [float(x) for x in np.percentile(means, [2.5, 97.5])],
+        "order_fraction": {k: float(f) for k, f in zip(keys, frac)},
+        "order_ci95": {k: [float(a), float(b)] for k, a, b in zip(keys, lo, hi)},
+        "first_helix_fraction": {h: float(frac @ m) for h, m in first.items()},
+        "first_helix_ci95": {
+            h: [float(x) for x in np.percentile(first_boot[h], [2.5, 97.5])] for h in helices
+        },
+    }
+
+
+def _tp_dwell_stats(traj_time, traj_rc, traj_q, q_u, q_f, n_q_bins=20):
+    """Fraction of transition-path time per Q bin and per n, from a full trajectory.
+
+    TP segments are re-extracted with the rule used by
+    :func:`pywsme.kinetics.simulate_transition_paths` (leave Q < q_u, reach
+    Q >= q_f without returning below q_u). State i dwells for
+    ``traj_time[i+1] - traj_time[i]``.
+    """
+    dt = np.diff(traj_time)
+    rc, q = np.asarray(traj_rc)[:-1], np.asarray(traj_q)[:-1]
+    in_tp = np.zeros(len(q), dtype=bool)
+    start, from_u = None, True
+    for i in range(len(q)):
+        if q[i] < q_u:
+            start, from_u = None, True
+        elif q[i] >= q_f:
+            if start is not None:
+                in_tp[start:i] = True
+            start, from_u = None, False
+        elif from_u and start is None:
+            start = i
+    w = dt[in_tp]
+    q_tp = q[in_tp]
+    q_hist = np.bincount(np.minimum((q_tp * n_q_bins).astype(int), n_q_bins - 1),
+                         weights=w, minlength=n_q_bins) / w.sum()
+    n_hist = np.bincount(rc[in_tp], weights=w, minlength=int(rc.max()) + 1) / w.sum()
+    m6 = rc == 6
+    return {
+        "q_bin_edges": np.linspace(0.0, 1.0, n_q_bins + 1).round(3).tolist(),
+        "tp_time_fraction_by_q_bin": q_hist.round(4).tolist(),
+        "tp_time_fraction_by_n": n_hist.round(4).tolist(),
+        "tp_time_fraction_q_0.30_0.35": float(q_hist[6]),
+        "tp_time_fraction_q_0.80_qf": float(w[(q_tp >= 0.80) & (q_tp < q_f)].sum() / w.sum()),
+        "tp_time_fraction_n6": float(n_hist[6]) if len(n_hist) > 6 else 0.0,
+        "q_at_n6_mean": float(np.average(q[m6], weights=dt[m6])),
+        "q_at_n6_sd": float(np.sqrt(np.cov(q[m6], aweights=dt[m6]))),
+        "p_eq_n_le_6": float(dt[rc <= 6].sum() / dt.sum()),
+        "n_tp_segments_reextracted": int(np.sum(np.diff(in_tp.astype(int)) == 1) + int(in_tp[0])),
+    }
+
+
+def build_villin_tp_fig2(
+    force_rerun: bool = False,
+    rerender_vmd: bool = False,
+    q_unfolded: float = 0.09,
+    q_folded: float = 0.89,
+    n_paths: int = 1000,
+    seed: int = 42,
+) -> None:
+    """Figure 2 on Villin HP35 with ONE parameter set (the nb04 DSC fit).
+
+    HP35 N68H crystal structure (1YRF), used as structural template; pH 5.0
+    (low-pH charge set, so His68 is charged),
+    block L=2, ``dsawl``. Panel B is the DSC fit from
+    :func:`pywsme.fit_dsc_cp` (same call as Notebook 4); panels C-F are block-
+    level Gillespie KMC at the fitted model's Tm with those parameters.
+    Transition paths are defined on the fraction of native contacts Q with
+    boundaries ``q_unfolded``/``q_folded`` (default 0.09/0.89, following
+    Henry et al. 2013).
+    """
+    from pywsme import fit_dsc_cp
+
     apply_publication_style()
     mpl.rcParams.update(
         {
-            "axes.labelsize": 10.2,
-            "xtick.labelsize": 9.0,
-            "ytick.labelsize": 9.0,
-            "legend.fontsize": 8.5,
+            "font.size": 9.4,
+            "axes.labelsize": 9.6,
+            "xtick.labelsize": 8.8,
+            "ytick.labelsize": 8.8,
+            "axes.titlesize": 10.2,
         }
     )
-    VMD_DIR.mkdir(parents=True, exist_ok=True)
-    cache_npz = OUT_DIR / "villin_tp_1000_cache.npz"
 
-    villin_pdb = DATA_DIR / "2F4K.pdb"
-    villin_png = VMD_DIR / "2F4K.png"
-    if not villin_png.exists():
-        aligned_pdb = VMD_DIR / "2F4K_aligned.pdb"
+    tag = f"qu{q_unfolded}_qf{q_folded}_n{n_paths}_s{seed}"
+    cache_npz = OUT_DIR / f"villin_tp_v2_{tag}_cache.npz"
+    summary_json = OUT_DIR / "villin_tp_summary_v2.json"
+
+    villin_pdb = DATA_DIR / "1YRF.pdb"
+    villin_png = VMD_DIR / "1YRF.png"
+    if rerender_vmd or not villin_png.exists():
+        VMD_DIR.mkdir(parents=True, exist_ok=True)
+        aligned_pdb = VMD_DIR / "1YRF_aligned.pdb"
         _write_pca_aligned_pdb(villin_pdb, aligned_pdb, chain="A")
-        _render_vmd_protein(aligned_pdb, VMD_DIR / "2F4K", zoom=1.30)
+        _render_vmd_protein(aligned_pdb, VMD_DIR / "1YRF", zoom=1.22, rot_xyz=(180.0, 20.0, 0.0))
 
-    model = WSMEModel.from_pdb(villin_pdb, chain="A", block_size=1)
-    eps_cal, _, met_tm = model.calibrate_vdw_energy(
-        target_tm=361.0,
-        method="dsawl",
-        level="residue",
-        tol=1e-4,
-        update_params=True,
+    # --- DSC fit: identical call to Notebook 4, Example 1 ---
+    dsc = np.loadtxt(ROOT / "examples" / "data" / "henry2013_fig2c_dsc.csv", delimiter=",", skiprows=1)
+    T_dsc, cp_exp_kj = dsc[:, 0], dsc[:, 2]
+    model = WSMEModel.from_pdb(villin_pdb, pH=5.0, block_size=2)
+    fit = fit_dsc_cp(model, T_dsc, cp_exp_kj, method="dsawl", level="block", baseline_mode="two_line")
+    print(
+        f"Villin 1YRF DSC fit (block L=2, dsawl): vdw={fit['vdw_J_mol']:.2f} J/mol, "
+        f"dS={fit['ds_J_mol_K']:.2f} J/(mol K), R^2={fit['r2']:.4f}, n_params={fit['n_params']}"
     )
-    elems = detect_ss_elements(
-        model.contact_map.ss_mask, ss_codes=model.contact_map.ss_codes, min_length=4
-    )
+    # model.params now hold the fitted values
+    t_m, _, met_tm = model.find_melting_temperature(method="dsawl", level="block", tol=0.01)
+    elems = detect_ss_elements(model.contact_map.ss_mask, ss_codes=model.contact_map.ss_codes, min_length=4)
+    n_res = model.structure.n_res
 
     if cache_npz.exists() and not force_rerun:
         data = np.load(cache_npz, allow_pickle=True)
@@ -319,107 +492,75 @@ def build_villin_tp_fig2(force_rerun: bool = False) -> None:
         tp_profile = data["tp_profile"]
         pre_tp_profile = data["pre_tp_profile"]
         traj_time = data["traj_time"]
-        traj_rc = data["traj_rc"]
-        rc_u = int(data["rc_u"])
-        rc_f = int(data["rc_f"])
-        mech_keys = list(data["mech_keys"])
-        mech_vals = list(data["mech_vals"])
-        n_paths = int(len(tp_times))
+        traj_q = data["traj_q"]
+        n_units = int(data["n_units"])
+        mech_counts = dict(zip(list(data["mech_keys"]), [int(v) for v in data["mech_counts"]]))
+        dwell = json.loads(str(data["dwell_json"]))
     else:
-        rc_u = max(5, met_tm.rc_unfolded)
-        rc_f = min(29, met_tm.rc_folded)
         tp = model.simulate_transition_paths(
-            level="residue",
-            temperature=361.0,
-            n_paths=1000,
-            max_steps=4_000_000,
-            rc_unfolded=rc_u,
-            rc_folded=rc_f,
+            level="block",
+            temperature=t_m,
+            n_paths=n_paths,
+            max_steps=20_000_000,
+            q_unfolded=q_unfolded,
+            q_folded=q_folded,
             elements=elems,
-            max_traj_points=6000,
-            seed=42,
+            max_traj_points=20_000_000,  # whole run, for the dwell statistics
+            seed=seed,
         )
-        tp_times = tp.tp_times
-        tp_profile = tp.tp_profile
-        pre_tp_profile = tp.pre_tp_profile
-        traj_time = tp.traj_time
-        traj_rc = tp.traj_rc
-        mech_keys = list(tp.mechanism_fractions.keys())
-        mech_vals = [tp.mechanism_fractions[k] for k in mech_keys]
-        n_paths = tp.n_paths
+        if tp.n_paths < n_paths:
+            raise RuntimeError(f"only {tp.n_paths}/{n_paths} TPs within max_steps")
+        tp_times, tp_profile, pre_tp_profile = tp.tp_times, tp.tp_profile, tp.pre_tp_profile
+        dwell = _tp_dwell_stats(tp.traj_time, tp.traj_rc, tp.traj_q, q_unfolded, q_folded)
+        dwell["kmc_steps"] = int(len(tp.traj_time) - 1)
+        dwell["total_time_k0inv"] = float(tp.traj_time[-1])
+        # keep only the first 6000 points for panel C
+        traj_time, traj_q = tp.traj_time[:6000], tp.traj_q[:6000]
+        n_units = tp.n_units
+        mech_counts = dict(tp.mechanism_counts)
         np.savez(
-            cache_npz,
-            tp_times=tp_times,
-            tp_profile=tp_profile,
-            pre_tp_profile=pre_tp_profile,
-            traj_time=traj_time,
-            traj_rc=traj_rc,
-            rc_u=rc_u,
-            rc_f=rc_f,
-            mech_keys=np.array(mech_keys),
-            mech_vals=np.array(mech_vals),
-        )
-        villin_stats = {
-            "n_res": model.structure.n_res,
-            "tm_exp_K": 361.0,
-            "eps_cal_J_mol": round(eps_cal * 1000.0, 2),
-            "barrier_kj": round(met_tm.barrier_kj, 2),
-            "barrier_kt": round(met_tm.barrier_kt, 2),
-            "n_paths": n_paths,
-            "mean_t_tp": round(float(np.mean(tp_times)), 2),
-            "median_t_tp": round(float(np.median(tp_times)), 2),
-            "mechanisms": {k: round(float(v), 3) for k, v in zip(mech_keys, mech_vals)},
-        }
-        (OUT_DIR / "villin_tp_summary.json").write_text(
-            json.dumps(villin_stats, indent=2) + "\n"
+            cache_npz, tp_times=tp_times, tp_profile=tp_profile, pre_tp_profile=pre_tp_profile,
+            traj_time=traj_time, traj_q=traj_q, n_units=n_units,
+            mech_keys=np.array(list(mech_counts.keys())), mech_counts=np.array(list(mech_counts.values())),
+            dwell_json=json.dumps(dwell),
         )
 
-    n_res = model.structure.n_res
-
-    # Fit WT Villin HP35 (1YRF) DSC excess heat capacity (Henry, Best & Eaton 2013 Fig. 2C)
-    from scipy.optimize import least_squares
-    from pywsme import WSMEParameters
-
-    dsc_csv = ROOT / "examples" / "data" / "henry2013_fig2c_dsc.csv"
-    dsc_arr = np.loadtxt(dsc_csv, delimiter=",", skiprows=1)
-    T_dsc = dsc_arr[:, 0]
-    cp_exp_kj = dsc_arr[:, 2]
-    m_1yrf = WSMEModel.from_pdb(
-        DATA_DIR / "1YRF.pdb", pH=5.0, block_size=1, params=WSMEParameters(delta_cp=0.0)
-    )
-    T_dsc_grid = np.linspace(280.0, 405.0, 55)
-
-    def _eval_villin_cp(vdw, ds):
-        m_1yrf.params.vdw_energy = float(vdw)
-        m_1yrf.params.delta_s = float(ds)
-        m_1yrf.log_z_res = m_1yrf._compute_residue_entropies()
-        lz = np.empty_like(T_dsc_grid)
-        pf = np.empty_like(T_dsc_grid)
-        for ii, TT in enumerate(T_dsc_grid):
-            rr = m_1yrf.solve("exact", level="residue", temperature=float(TT), compute_pathway=False, compute_2d=False)
-            lz[ii] = rr.log_z
-            pf[ii] = rr.analyze(gas_constant=m_1yrf.params.gas_constant).p_folded
-        fe = m_1yrf.params.gas_constant * T_dsc_grid * lz
-        cp_ex = T_dsc_grid * np.gradient(np.gradient(fe, T_dsc_grid), T_dsc_grid)
-        # Linear baseline step c0 + c1*(1 - P_F) via variable projection
-        cp_ex_e = np.interp(T_dsc, T_dsc_grid, cp_ex)
-        pu_e = 1.0 - np.interp(T_dsc, T_dsc_grid, pf)
-        X = np.column_stack([np.ones_like(pu_e), pu_e])
-        coef, _, _, _ = np.linalg.lstsq(X, cp_exp_kj - cp_ex_e, rcond=None)
-        cp_pred_e = cp_ex_e + X @ coef
-        cp_pred_g = cp_ex + coef[0] + coef[1] * (1.0 - pf)
-        return cp_pred_e, cp_pred_g
-
-    opt_dsc = least_squares(
-        lambda th: _eval_villin_cp(th[0], th[1])[0] - cp_exp_kj,
-        x0=[-0.111, -0.018],
-        bounds=([-0.25, -0.035], [-0.02, -0.005]),
-        xtol=1e-5,
-        ftol=1e-5,
-    )
-    cp_pred_e, cp_pred_g = _eval_villin_cp(*opt_dsc.x)
-    r2_dsc = 1.0 - np.sum((cp_pred_e - cp_exp_kj) ** 2) / np.sum((cp_exp_kj - cp_exp_kj.mean()) ** 2)
-    print(f"Villin 1YRF DSC fit: vdw={opt_dsc.x[0]*1000:.2f} J/mol, dS={opt_dsc.x[1]*1000:.2f} J/(mol K), R^2={r2_dsc:.4f}")
+    n_paths = int(len(tp_times))
+    boot = _bootstrap_tp_stats(tp_times, mech_counts)
+    first_keys = sorted(boot["first_helix_fraction"])
+    first_vals = [boot["first_helix_fraction"][h] for h in first_keys]
+    first_err = np.array([[first_vals[i] - boot["first_helix_ci95"][h][0],
+                           boot["first_helix_ci95"][h][1] - first_vals[i]]
+                          for i, h in enumerate(first_keys)]).T
+    stats = {
+        "structure": "HP35 N68H crystal structure (1YRF), used as structural template",
+        "his68_charged_at_fit_pH": True,
+        "pH": 5.0,
+        "ionic_strength_M": model.params.ionic_strength,
+        "level": "block",
+        "block_size": 2,
+        "n_units": n_units,
+        "method": "dsawl",
+        "dsc_fit": {k: fit[k] for k in ("vdw_J_mol", "ds_J_mol_K", "r2", "chi2_red", "n_points", "n_params", "T_peak")},
+        "tm_model_K": round(float(t_m), 2),
+        "barrier_kt_at_tm": round(float(met_tm.barrier_kt), 2),
+        "fes_minima_default_n": [met_tm.rc_unfolded, met_tm.rc_ts, met_tm.rc_folded],
+        "tp_coordinate": "Q (fraction of native contacts, block_contacts weights)",
+        "q_unfolded": q_unfolded,
+        "q_folded": q_folded,
+        "tp_rule": "leave Q < q_unfolded, reach Q >= q_folded without returning below q_unfolded",
+        "n_paths": n_paths,
+        "seed": seed,
+        "dwell": dwell,
+        "median_t_tp": round(float(np.median(tp_times)), 2),
+        "elements": [(e.index, e.start + 1, e.end + 1) for e in elems],
+        "helix_criterion": "element formed when >= max(1, len-2) consecutive residues native; "
+                           "formation time = first time after which it stays formed for the rest of the TP; ties broken at random",
+        **boot,
+    }
+    summary_json.write_text(json.dumps(stats, indent=2) + "\n")
+    print(json.dumps({k: stats[k] for k in ("tm_model_K", "barrier_kt_at_tm", "q_unfolded", "q_folded", "mean_t_tp", "mean_t_tp_ci95", "first_helix_fraction", "first_helix_ci95")}))
+    print(json.dumps({k: v for k, v in dwell.items() if not isinstance(v, list)}))
 
     # Vertical layout: 3x2 top + 1 full-width panel on bottom
     fig = plt.figure(figsize=(5.6, 8.2))
@@ -436,40 +577,54 @@ def build_villin_tp_fig2(force_rerun: bool = False) -> None:
         bottom=0.06,
     )
 
-    # --- (A) Nice VMD/Tachyon cartoon of Villin HP35 ---
+    # --- (A) Publication VMD/Tachyon cartoon of Villin HP35 ---
     ax_a = fig.add_subplot(gs[0, 0])
-    ax_a.imshow(imread(villin_png))
+    ax_a.imshow(imread(villin_png), interpolation="antialiased")
     ax_a.axis("off")
-    ax_a.set_title("A  Villin HP35", loc="left", fontsize=10.2, fontweight="bold", pad=4)
+    # Clean helix & termini annotations matching Panels E and F
+    # Label positions checked against the CA projection of 1YRF_aligned.pdb with the VMD rotation
+    ax_a.text(-0.06, 0.55, "H1", transform=ax_a.transAxes, fontsize=8.8, fontweight="bold", color="#4A235A")
+    ax_a.text(0.20, 0.03, "H2", transform=ax_a.transAxes, fontsize=8.8, fontweight="bold", color="#4A235A")
+    ax_a.text(0.93, 0.62, "H3", transform=ax_a.transAxes, fontsize=8.8, fontweight="bold", color="#4A235A")
+    ax_a.text(0.25, 0.75, "N", transform=ax_a.transAxes, fontsize=7.8, fontweight="bold", color="#555555")
+    ax_a.text(0.39, 0.90, "C", transform=ax_a.transAxes, fontsize=7.8, fontweight="bold", color="#555555")
+    ax_a.set_title("A  HP35 N68H (1YRF)", loc="left", fontsize=10.2, fontweight="bold", pad=4)
 
-    # --- (B) Experimental DSC excess heat capacity fit (1YRF, Henry 2013) ---
+    # --- (B) Experimental DSC excess heat capacity fit (shared fit_dsc_cp protocol) ---
     ax_b = fig.add_subplot(gs[0, 1])
     ax_b.scatter(T_dsc, cp_exp_kj, color="#C0392B", s=16, zorder=3, label="DSC exp.")
-    ax_b.plot(T_dsc_grid, cp_pred_g, color="black", lw=1.7, zorder=4, label=f"$R^2={r2_dsc:.3f}$")
+    ax_b.plot(
+        fit["T_grid"],
+        fit["cp_grid"],
+        color="black",
+        lw=1.7,
+        zorder=4,
+        label=f"$R^2={fit['r2']:.3f}$",
+    )
     ax_b.set_xlim(280, 405)
-    ax_b.set_ylim(-0.2, 7.2)
+    ax_b.set_ylim(-0.2, 7.6)
     ax_b.set_xlabel("Temperature (K)")
     ax_b.set_ylabel(r"$C_p^{\mathrm{ex}}$ (kJ mol$^{-1}$ K$^{-1}$)")
     ax_b.spines["top"].set_visible(False)
     ax_b.spines["right"].set_visible(False)
-    ax_b.legend(frameon=False, fontsize=7.2, loc="upper left", handlelength=1.4)
+    ax_b.legend(frameon=False, fontsize=7.2, loc="upper right", bbox_to_anchor=(1.02, 1.02), handlelength=1.4)
     ax_b.set_title("B  DSC heat capacity", loc="left", fontsize=10.2, fontweight="bold", pad=4)
 
     # --- (C) Representative KMC folding time series ---
     ax_c = fig.add_subplot(gs[1, 0])
     n_show = len(traj_time)
     t_seg = traj_time[:n_show]
-    q_seg = traj_rc[:n_show] / float(n_res)
+    q_seg = traj_q[:n_show]
     ax_c.plot(t_seg, q_seg, color="#1F2C75", lw=0.6)
-    ax_c.axhline(rc_u / float(n_res), color="#C0392B", ls="--", lw=1.0)
-    ax_c.axhline(rc_f / float(n_res), color="#1F77B4", ls="--", lw=1.0)
+    ax_c.axhline(q_unfolded, color="#C0392B", ls="--", lw=1.0)
+    ax_c.axhline(q_folded, color="#1F77B4", ls="--", lw=1.0)
     ax_c.set_xlim(t_seg[0], t_seg[-1])
     ax_c.set_ylim(-0.02, 1.05)
     ax_c.set_xlabel(r"Time ($1/k_0$)")
-    ax_c.set_ylabel(r"Nativeness ($n/N$)")
+    ax_c.set_ylabel(r"Native contacts $Q$")
     ax_c.spines["top"].set_visible(False)
     ax_c.spines["right"].set_visible(False)
-    ax_c.set_title("C  KMC trajectory (361 K)", loc="left", fontsize=10.2, fontweight="bold", pad=4)
+    ax_c.set_title(f"C  KMC trajectory ({t_m:.0f} K)", loc="left", fontsize=10.2, fontweight="bold", pad=4)
 
     # --- (D) P(t_TP) ---
     ax_d = fig.add_subplot(gs[1, 1])
@@ -477,12 +632,16 @@ def build_villin_tp_fig2(force_rerun: bool = False) -> None:
     bins = np.linspace(0.0, max(t_hi, 1e-9), 26)
     hist, edges = np.histogram(tp_times, bins=bins, density=True)
     centers = 0.5 * (edges[:-1] + edges[1:])
-    ax_d.plot(centers, hist, color="#1F2C75", lw=1.7)
-    ax_d.fill_between(centers, 0, hist, color="#1F2C75", alpha=0.14)
+    ax_d.plot(centers, 100 * hist, color="#1F2C75", lw=1.7)
+    ax_d.fill_between(centers, 0, 100 * hist, color="#1F2C75", alpha=0.14)
     ax_d.set_xlim(0.0, t_hi)
     ax_d.set_ylim(bottom=0.0)
+    lo_t, hi_t = boot["mean_t_tp_ci95"]
+    ax_d.axvline(boot["mean_t_tp"], color="#C0392B", ls="--", lw=1.0)
+    ax_d.text(0.97, 0.95, f"mean {boot['mean_t_tp']:.1f}\n[{lo_t:.1f}, {hi_t:.1f}]", transform=ax_d.transAxes,
+              ha="right", va="top", fontsize=7.6)
     ax_d.set_xlabel(r"$t_{\mathrm{TP}}$ ($1/k_0$)")
-    ax_d.set_ylabel(r"$P(t_{\mathrm{TP}})$")
+    ax_d.set_ylabel(r"$P(t_{\mathrm{TP}})$ ($10^{-2}\,k_0$)")
     ax_d.spines["top"].set_visible(False)
     ax_d.spines["right"].set_visible(False)
     ax_d.set_title(
@@ -495,16 +654,18 @@ def build_villin_tp_fig2(force_rerun: bool = False) -> None:
 
     # --- (E) Fraction of TPs by helix formation order ---
     ax_e = fig.add_subplot(gs[2, :])
-    x = np.arange(len(mech_keys))
-    ax_e.bar(x, mech_vals, width=0.52, color="#C0392B", edgecolor="none")
+    x = np.arange(len(first_keys))
+    ax_e.bar(x, first_vals, width=0.45, color="#8E44AD", edgecolor="none", yerr=first_err, capsize=3.0,
+             error_kw={"lw": 0.9})
+    ax_e.axhline(1.0 / len(first_keys), color="0.5", ls=":", lw=1.0)
     ax_e.set_xticks(x)
-    ax_e.set_xticklabels(mech_keys, fontsize=9.2)
-    ax_e.set_ylim(0.0, max(0.50, max(mech_vals) * 1.15))
-    ax_e.set_xlabel("Helix formation order")
+    ax_e.set_xticklabels([f"H{h}" for h in first_keys], fontsize=9.2)
+    ax_e.set_ylim(0.0, max(0.6, float(np.max(np.array(first_vals) + first_err[1])) * 1.15))
+    ax_e.set_xlabel("Helix that forms first")
     ax_e.set_ylabel("Fraction of TPs")
     ax_e.spines["top"].set_visible(False)
     ax_e.spines["right"].set_visible(False)
-    ax_e.set_title("E  Folding mechanisms", loc="left", fontsize=10.2, fontweight="bold", pad=4)
+    ax_e.set_title("E  First helix to form", loc="left", fontsize=10.2, fontweight="bold", pad=4)
 
     # --- (F) Full-width time-rescaled residue folding profile + VMD SS sidebar ---
     ax_f = fig.add_subplot(gs[3, :])
@@ -574,13 +735,15 @@ def build_villin_tp_fig2(force_rerun: bool = False) -> None:
     cb_e.ax.tick_params(labelsize=8.5)
     cb_e.ax.set_title(r"$P_i$", fontsize=9.0, pad=3)
 
-    for dest in (OUT_DIR, MANUSCRIPT_FIG_DIR):
-        fig.savefig(dest / "fig2_villin_tp_mechanisms.pdf")
-        fig.savefig(dest / "fig2_villin_tp_mechanisms.png", dpi=300)
+    fig.savefig(MANUSCRIPT_FIG_DIR / "fig2_villin_tp_mechanisms.pdf")
+    fig.savefig(MANUSCRIPT_FIG_DIR / "fig2_villin_tp_mechanisms.png", dpi=300)
+    # traceable analysis copies
+    fig.savefig(OUT_DIR / "villin_tp_mechanisms_v2.pdf")
+    fig.savefig(OUT_DIR / "villin_tp_mechanisms_v2.png", dpi=300)
     plt.close(fig)
-    print("Saved vertical 2x2+1 fig2_villin_tp_mechanisms.pdf/.png")
+    print("Saved fig2_villin_tp_mechanisms.pdf/.png and villin_tp_mechanisms_v2.pdf/.png")
 
 
 if __name__ == "__main__":
     build_unified_fig1()
-    build_villin_tp_fig2(force_rerun=False)
+    build_villin_tp_fig2(q_unfolded=0.09, q_folded=0.89, n_paths=1000, seed=42)

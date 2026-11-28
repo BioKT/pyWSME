@@ -34,6 +34,7 @@ PROTEINS = [
         "chain": None,
         "block_size": 2,
         "zoom": 1.25,
+        "rot_xyz": (-35.0, 30.0, 0.0),
     },
     {
         "id": "FynSH3",
@@ -43,6 +44,7 @@ PROTEINS = [
         "chain": None,
         "block_size": 2,
         "zoom": 1.25,
+        "rot_xyz": (0.0, 180.0, 0.0),
     },
     {
         "id": "AdK",
@@ -52,12 +54,34 @@ PROTEINS = [
         "chain": "A",
         "block_size": 3,
         "zoom": 1.20,
+        "rot_xyz": (0.0, 180.0, 0.0),
     },
 ]
 
+MODRES_FALLBACK = {
+    "NLE": "LEU",
+    "MSE": "MET",
+    "SEP": "SER",
+    "TPO": "THR",
+    "PTR": "TYR",
+    "CSO": "CYS",
+    "HYP": "PRO",
+    "MLY": "LYS",
+    "KCX": "LYS",
+}
+
 
 def _write_pca_aligned_pdb(src_pdb: Path, dst_pdb: Path, chain: str | None = None) -> None:
-    """Extract selected chain and align principal axes (spread along X, Y, smallest Z)."""
+    """Extract selected polymer chain (including MODRES HETATMs like NLE) and PCA-align."""
+    modres_map = dict(MODRES_FALLBACK)
+    with open(src_pdb, "r") as fh:
+        for line in fh:
+            if line.startswith("MODRES"):
+                mod = line[12:15].strip()
+                std = line[24:27].strip()
+                if mod and std:
+                    modres_map[mod] = std
+
     lines = []
     coords = []
     seen_chain = None
@@ -67,8 +91,16 @@ def _write_pca_aligned_pdb(src_pdb: Path, dst_pdb: Path, chain: str | None = Non
                 break
             if line.startswith("TER") and lines:
                 break
-            if not line.startswith("ATOM"):
+            is_atom = line.startswith("ATOM  ")
+            is_het = line.startswith("HETATM")
+            if not (is_atom or is_het):
                 continue
+            resname = line[17:20].strip()
+            if is_het:
+                if resname not in modres_map:
+                    continue
+                std_res = modres_map[resname]
+                line = "ATOM  " + line[6:17] + f"{std_res:>3s}" + line[20:]
             ch = line[21]
             if chain is not None:
                 if ch != chain:
@@ -104,8 +136,16 @@ def _write_pca_aligned_pdb(src_pdb: Path, dst_pdb: Path, chain: str | None = Non
         out.write("END\n")
 
 
-def _render_vmd_protein(pdb_path: Path, prefix: Path, zoom: float = 1.25) -> Path:
-    """Run headless VMD + Tachyon to render an AOChalky NewCartoon PNG."""
+def _render_vmd_protein(
+    pdb_path: Path,
+    prefix: Path,
+    zoom: float = 1.25,
+    rot_xyz: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    res: int = 2000,
+    aasamples: int = 16,
+) -> Path:
+    """Run headless VMD + Tachyon to render a publication-grade NewCartoon PNG."""
+    rx, ry, rz = rot_xyz
     tcl_path = prefix.with_suffix(".tcl")
     dat_path = prefix.with_suffix(".dat")
     tga_path = prefix.with_suffix(".tga")
@@ -117,20 +157,51 @@ display depthcue off
 display rendermode Normal
 display shadows on
 display ambientocclusion on
-display aoambient 0.80
-display aodirect 0.35
+display aoambient 0.78
+display aodirect 0.42
+light 0 on
+light 1 on
+light 2 off
+light 3 off
 color Display Background white
 axes location off
 
+# Refined publication secondary-structure palette (white untouched for bg)
+color change rgb purple  0.48 0.22 0.62
+color change rgb blue2   0.36 0.34 0.72
+color change rgb violet  0.60 0.26 0.56
+color change rgb ochre   0.85 0.62 0.16
+color change rgb tan     0.82 0.66 0.28
+color change rgb iceblue 0.30 0.60 0.68
+color change rgb silver  0.68 0.71 0.75
+
+color Structure Alpha_Helix   purple
+color Structure 3_10_Helix    blue2
+color Structure Pi_Helix      violet
+color Structure Extended_Beta ochre
+color Structure Bridge_Beta   tan
+color Structure Turn          iceblue
+color Structure Coil          silver
+
+material add PubCartoon copy AOShiny
+material change ambient   PubCartoon 0.06
+material change diffuse   PubCartoon 0.76
+material change specular  PubCartoon 0.20
+material change shininess PubCartoon 0.45
+material change opacity   PubCartoon 1.00
+
 mol new {{{pdb_path}}} type pdb waitfor all
 mol delrep 0 top
-mol representation NewCartoon 0.32 24.0 4.2 0
+mol representation NewCartoon 0.35 48.0 4.6 0
 mol color Structure
 mol selection {{protein}}
-mol material AOChalky
+mol material PubCartoon
 mol addrep top
 
 display resetview
+rotate x by {rx:.1f}
+rotate y by {ry:.1f}
+rotate z by {rz:.1f}
 scale by {zoom:.2f}
 render Tachyon {{{dat_path}}}
 quit
@@ -149,13 +220,13 @@ quit
         [
             str(TACHYON_BIN),
             "-aasamples",
-            "12",
+            str(aasamples),
             str(dat_path),
             "-format",
             "TARGA",
             "-res",
-            "1200",
-            "900",
+            str(res),
+            str(res),
             "-o",
             str(tga_path),
         ],
@@ -164,7 +235,7 @@ quit
         stderr=subprocess.DEVNULL,
     )
 
-    # Convert TGA -> tightly cropped PNG using Pillow/matplotlib
+    # Convert TGA -> tightly cropped PNG using Pillow
     from PIL import Image
 
     img = Image.open(tga_path).convert("RGB")
@@ -173,7 +244,7 @@ quit
     mask = np.any(arr < 248, axis=2)
     ys, xs = np.where(mask)
     if len(ys) > 0:
-        pad = 24
+        pad = max(24, int(0.03 * max(ys.max() - ys.min(), xs.max() - xs.min())))
         y0 = max(0, int(ys.min()) - pad)
         y1 = min(arr.shape[0], int(ys.max()) + pad)
         x0 = max(0, int(xs.min()) - pad)
@@ -201,7 +272,12 @@ def build_fig1_cartoons_and_cmaps() -> None:
         pid = prot["id"]
         aligned_pdb = VMD_DIR / f"{pid}_aligned.pdb"
         _write_pca_aligned_pdb(prot["pdb"], aligned_pdb, chain=prot["chain"])
-        png_path = _render_vmd_protein(aligned_pdb, VMD_DIR / pid, zoom=prot["zoom"])
+        png_path = _render_vmd_protein(
+            aligned_pdb,
+            VMD_DIR / pid,
+            zoom=prot["zoom"],
+            rot_xyz=prot["rot_xyz"],
+        )
         print(f"Rendered VMD cartoon: {png_path.name}")
 
         # Top panel: VMD NewCartoon
