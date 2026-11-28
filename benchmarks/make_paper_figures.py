@@ -8,14 +8,16 @@ Generate the two publication figures for the pyWSME Bioinformatics Applications 
       * Row 2: single-residue (L=1) 1D FES for SSA, DSA, DSAw/L, Exact 2^N
       * Row 3: block-WSME (L=2, 2, 3) 1D FES for SSA, DSA, DSAw/L, Exact 2^N
 
-- Figure 2 (fig2_villin_tp_mechanisms.pdf; analysis copy benchmarks/output/villin_tp_mechanisms_v2.pdf):
-    Villin HP35 with ONE parameter set, from the Notebook 4 DSC fit
-    (pywsme.fit_dsc_cp; 1YRF, pH 5.0, block L=2, dsawl, two-line baseline):
+- Figure 2 (fig2_villin_tp_mechanisms.pdf; analysis copy benchmarks/output/villin_tp_mechanisms_v3.pdf):
+    Villin HP35 (1YRF). Panel B: Notebook 4 DSC fit (pywsme.fit_dsc_cp; pyWSME
+    Hamiltonian, pH 5.0, block L=2, dsawl, two-line baseline). Panels C-F replicate
+    Henry, Best & Eaton (2013) Fig. 5 with their Hamiltonian (binary CA 8 A map,
+    |i-j| >= 3, 0.62 kcal/mol, -3.74 eu; residue level, dsawl) at the model Tm:
       * (A) VMD/Tachyon cartoon of 1YRF
       * (B) DSC excess heat capacity fit (Henry et al. 2013 Fig. 2C data)
-      * (C) Representative block-level Gillespie KMC trajectory n(t)/N_b at the model Tm
+      * (C) Representative residue-level Gillespie KMC trajectory Q(t)
       * (D) Transition-path time distribution P(t_TP), mean with 95% bootstrap CI
-      * (E) Fraction of TPs by helix formation order with 95% bootstrap CI
+      * (E) Distribution of helix formation orders with 95% bootstrap CI (Henry 2013 Fig. 5D)
       * (F) Time-rescaled residue folding profile P_i(t/t_TP) with pre-TP baseline
 """
 
@@ -37,6 +39,7 @@ from pywsme import (
     apply_publication_style,
     detect_ss_elements,
 )
+from pywsme.model import WSMEParameters
 from pywsme.plotting import FOLDING_CMAP
 
 from render_vmd_cartoons import _render_vmd_protein, _write_pca_aligned_pdb
@@ -387,65 +390,83 @@ def _bootstrap_tp_stats(tp_times, mech_counts, n_boot=2000, seed=0):
     }
 
 
-def _tp_dwell_stats(traj_time, traj_rc, traj_q, q_u, q_f, n_q_bins=20):
-    """Fraction of transition-path time per Q bin and per n, from a full trajectory.
+HENRY2013_EPS_KCAL = 0.62  # contact energy, Henry et al. 2013 Fig. 2 caption
+HENRY2013_DS_EU = -3.74  # conformational entropy per native residue (cal mol^-1 K^-1)
 
-    TP segments are re-extracted with the rule used by
-    :func:`pywsme.kinetics.simulate_transition_paths` (leave Q < q_u, reach
-    Q >= q_f without returning below q_u). State i dwells for
-    ``traj_time[i+1] - traj_time[i]``.
+
+def _henry2013_model(pdb_path, ca_cutoff=8.0, min_sep=3):
+    """Residue-level WSME model with the Henry, Best & Eaton (2013) Hamiltonian.
+
+    Binary alpha-carbon contact map (CA-CA < ``ca_cutoff`` A, ``|i-j| >= min_sep``),
+    one energy per contact (0.62 kcal/mol) and a uniform entropy per native residue
+    (-3.74 eu), with no electrostatics and no heat-capacity term. ``min_sep = 3`` is
+    the only separation consistent with the published parameters (model Tm 331 K;
+    2 gives 487 K, 4 gives 216 K). Secondary structure is taken from DSSP as for
+    the other figures.
     """
-    dt = np.diff(traj_time)
-    rc, q = np.asarray(traj_rc)[:-1], np.asarray(traj_q)[:-1]
-    in_tp = np.zeros(len(q), dtype=bool)
-    start, from_u = None, True
-    for i in range(len(q)):
-        if q[i] < q_u:
-            start, from_u = None, True
-        elif q[i] >= q_f:
-            if start is not None:
-                in_tp[start:i] = True
-            start, from_u = None, False
-        elif from_u and start is None:
-            start = i
-    w = dt[in_tp]
-    q_tp = q[in_tp]
-    q_hist = np.bincount(np.minimum((q_tp * n_q_bins).astype(int), n_q_bins - 1),
-                         weights=w, minlength=n_q_bins) / w.sum()
-    n_hist = np.bincount(rc[in_tp], weights=w, minlength=int(rc.max()) + 1) / w.sum()
-    m6 = rc == 6
-    return {
-        "q_bin_edges": np.linspace(0.0, 1.0, n_q_bins + 1).round(3).tolist(),
-        "tp_time_fraction_by_q_bin": q_hist.round(4).tolist(),
-        "tp_time_fraction_by_n": n_hist.round(4).tolist(),
-        "tp_time_fraction_q_0.30_0.35": float(q_hist[6]),
-        "tp_time_fraction_q_0.80_qf": float(w[(q_tp >= 0.80) & (q_tp < q_f)].sum() / w.sum()),
-        "tp_time_fraction_n6": float(n_hist[6]) if len(n_hist) > 6 else 0.0,
-        "q_at_n6_mean": float(np.average(q[m6], weights=dt[m6])),
-        "q_at_n6_sd": float(np.sqrt(np.cov(q[m6], aweights=dt[m6]))),
-        "p_eq_n_le_6": float(dt[rc <= 6].sum() / dt.sum()),
-        "n_tp_segments_reextracted": int(np.sum(np.diff(in_tp.astype(int)) == 1) + int(in_tp[0])),
-    }
+    from dataclasses import replace
+
+    params = WSMEParameters(
+        vdw_energy=-HENRY2013_EPS_KCAL * 4.184,
+        delta_s=HENRY2013_DS_EU * 4.184 / 1000.0,
+        delta_cp=0.0,
+        entropy_mode="uniform",
+    )
+    base = WSMEModel.from_pdb(pdb_path, pH=5.0, block_size=1, params=params)
+    st, cm = base.structure, base.contact_map
+    names = np.asarray(st.atom_names)
+    ca = np.array([st.coords[(st.res_indices == i) & (names == "CA")][0] for i in range(st.n_res)])
+    dist = np.linalg.norm(ca[:, None, :] - ca[None, :, :], axis=-1)
+    ii, jj = np.indices(dist.shape)
+    contacts = ((dist < ca_cutoff) & (jj - ii >= min_sep)).astype(np.float64)
+    no_elec = np.zeros((0, 5), dtype=np.float64)
+    cm_henry = replace(cm, sr_contacts=contacts, block_contacts=contacts.copy(),
+                       elec_pairs=no_elec, block_elec_pairs=no_elec)
+    return WSMEModel(st, cm_henry, params=params)
+
+
+def _panel_c_window(traj_time, traj_q, q_u, q_f, n_tp_show=2, max_points=6000):
+    """Trajectory stretch from t=0 to just after the ``n_tp_show``-th completed TP.
+
+    A TP completes when Q reaches ``q_f`` having last been below ``q_u`` (same
+    rule as the sampler). The stretch is thinned to ``max_points`` for plotting.
+    """
+    t, q = np.asarray(traj_time), np.asarray(traj_q)
+    from_u, n_done, i_end = True, 0, len(q) - 1
+    for i, qi in enumerate(q):
+        if qi < q_u:
+            from_u = True
+        elif qi >= q_f:
+            if from_u:
+                n_done += 1
+                if n_done == n_tp_show:
+                    i_end = i
+                    break
+            from_u = False
+    t_end = t[i_end] + 0.15 * (t[i_end] - t[0])
+    i_end = int(np.searchsorted(t, t_end, side="right"))
+    stride = max(1, i_end // max_points)
+    return t[:i_end:stride], q[:i_end:stride]
 
 
 def build_villin_tp_fig2(
     force_rerun: bool = False,
     rerender_vmd: bool = False,
-    q_unfolded: float = 0.09,
-    q_folded: float = 0.89,
+    q_unfolded: float = 0.05,
+    q_folded: float = 0.93,
     n_paths: int = 1000,
     seed: int = 42,
 ) -> None:
-    """Figure 2 on Villin HP35 with ONE parameter set (the nb04 DSC fit).
+    """Figure 2 on Villin HP35 (1YRF): DSC calibration + replicate of Henry et al. 2013.
 
-    HP35 N68H crystal structure (1YRF), used as structural template; pH 5.0
-    (low-pH charge set, so His68 is charged),
-    block L=2, ``dsawl``. Panel B is the DSC fit from
-    :func:`pywsme.fit_dsc_cp` (same call as Notebook 4); panels C-F are block-
-    level Gillespie KMC at the fitted model's Tm with those parameters.
-    Transition paths are defined on the fraction of native contacts Q with
-    boundaries ``q_unfolded``/``q_folded`` (default 0.09/0.89, following
-    Henry et al. 2013).
+    Panel B is the DSC fit from :func:`pywsme.fit_dsc_cp` (same call as
+    Notebook 4: pyWSME heavy-atom Hamiltonian, pH 5.0, block L=2, ``dsawl``).
+    Panels C-F replicate Henry, Best & Eaton (2013) Fig. 5: residue-level
+    Gillespie KMC with the Henry Hamiltonian (:func:`_henry2013_model`,
+    ``dsawl``) at that model's Tm. Transition paths are defined on Q with
+    boundaries ``q_unfolded``/``q_folded`` (default 0.05/0.93, read from the red
+    dashed lines of Henry et al. 2013 Fig. 2F); panel E is the distribution of
+    helix formation orders (their Fig. 5D).
     """
     from pywsme import fit_dsc_cp
 
@@ -461,8 +482,8 @@ def build_villin_tp_fig2(
     )
 
     tag = f"qu{q_unfolded}_qf{q_folded}_n{n_paths}_s{seed}"
-    cache_npz = OUT_DIR / f"villin_tp_v2_{tag}_cache.npz"
-    summary_json = OUT_DIR / "villin_tp_summary_v2.json"
+    cache_npz = OUT_DIR / f"villin_tp_v3_henry_{tag}_cache.npz"
+    summary_json = OUT_DIR / "villin_tp_summary_v3.json"
 
     villin_pdb = DATA_DIR / "1YRF.pdb"
     villin_png = VMD_DIR / "1YRF.png"
@@ -481,10 +502,12 @@ def build_villin_tp_fig2(
         f"Villin 1YRF DSC fit (block L=2, dsawl): vdw={fit['vdw_J_mol']:.2f} J/mol, "
         f"dS={fit['ds_J_mol_K']:.2f} J/(mol K), R^2={fit['r2']:.4f}, n_params={fit['n_params']}"
     )
-    # model.params now hold the fitted values
-    t_m, _, met_tm = model.find_melting_temperature(method="dsawl", level="block", tol=0.01)
-    elems = detect_ss_elements(model.contact_map.ss_mask, ss_codes=model.contact_map.ss_codes, min_length=4)
-    n_res = model.structure.n_res
+
+    # --- Panels C-F: Henry et al. 2013 Hamiltonian, residue level ---
+    hmodel = _henry2013_model(villin_pdb)
+    t_m, _, met_tm = hmodel.find_melting_temperature(method="dsawl", level="residue", tol=0.01)
+    elems = detect_ss_elements(hmodel.contact_map.ss_mask, ss_codes=hmodel.contact_map.ss_codes, min_length=4)
+    n_res = hmodel.structure.n_res
 
     if cache_npz.exists() and not force_rerun:
         data = np.load(cache_npz, allow_pickle=True)
@@ -495,63 +518,59 @@ def build_villin_tp_fig2(
         traj_q = data["traj_q"]
         n_units = int(data["n_units"])
         mech_counts = dict(zip(list(data["mech_keys"]), [int(v) for v in data["mech_counts"]]))
-        dwell = json.loads(str(data["dwell_json"]))
     else:
-        tp = model.simulate_transition_paths(
-            level="block",
+        tp = hmodel.simulate_transition_paths(
+            level="residue",
             temperature=t_m,
             n_paths=n_paths,
-            max_steps=20_000_000,
+            max_steps=100_000_000,
             q_unfolded=q_unfolded,
             q_folded=q_folded,
             elements=elems,
-            max_traj_points=20_000_000,  # whole run, for the dwell statistics
+            max_traj_points=500_000,  # enough to contain a few TPs for panel C
             seed=seed,
         )
         if tp.n_paths < n_paths:
             raise RuntimeError(f"only {tp.n_paths}/{n_paths} TPs within max_steps")
         tp_times, tp_profile, pre_tp_profile = tp.tp_times, tp.tp_profile, tp.pre_tp_profile
-        dwell = _tp_dwell_stats(tp.traj_time, tp.traj_rc, tp.traj_q, q_unfolded, q_folded)
-        dwell["kmc_steps"] = int(len(tp.traj_time) - 1)
-        dwell["total_time_k0inv"] = float(tp.traj_time[-1])
-        # keep only the first 6000 points for panel C
-        traj_time, traj_q = tp.traj_time[:6000], tp.traj_q[:6000]
+        traj_time, traj_q = _panel_c_window(tp.traj_time, tp.traj_q, q_unfolded, q_folded)
         n_units = tp.n_units
         mech_counts = dict(tp.mechanism_counts)
         np.savez(
             cache_npz, tp_times=tp_times, tp_profile=tp_profile, pre_tp_profile=pre_tp_profile,
             traj_time=traj_time, traj_q=traj_q, n_units=n_units,
             mech_keys=np.array(list(mech_counts.keys())), mech_counts=np.array(list(mech_counts.values())),
-            dwell_json=json.dumps(dwell),
         )
 
     n_paths = int(len(tp_times))
     boot = _bootstrap_tp_stats(tp_times, mech_counts)
-    first_keys = sorted(boot["first_helix_fraction"])
-    first_vals = [boot["first_helix_fraction"][h] for h in first_keys]
-    first_err = np.array([[first_vals[i] - boot["first_helix_ci95"][h][0],
-                           boot["first_helix_ci95"][h][1] - first_vals[i]]
-                          for i, h in enumerate(first_keys)]).T
+    order_keys = ["123", "132", "213", "231", "312", "321"]
+    order_vals = np.array([boot["order_fraction"].get(k, 0.0) for k in order_keys])
+    order_ci = np.array([boot["order_ci95"].get(k, [0.0, 0.0]) for k in order_keys])
+    order_err = np.vstack([order_vals - order_ci[:, 0], order_ci[:, 1] - order_vals]).clip(min=0.0)
     stats = {
         "structure": "HP35 N68H crystal structure (1YRF), used as structural template",
-        "his68_charged_at_fit_pH": True,
-        "pH": 5.0,
-        "ionic_strength_M": model.params.ionic_strength,
-        "level": "block",
-        "block_size": 2,
+        "panel_b_dsc_fit": {
+            "hamiltonian": "pyWSME heavy-atom 5 A + Debye-Huckel, pH 5.0, I 0.1 M",
+            "level": "block", "block_size": 2, "method": "dsawl",
+            **{k: fit[k] for k in ("vdw_J_mol", "ds_J_mol_K", "r2", "chi2_red", "n_points", "n_params", "T_peak")},
+        },
+        "hamiltonian": "Henry et al. 2013: binary CA-CA < 8 A contacts, |i-j| >= 3, "
+                       "eps 0.62 kcal/mol per contact, dS -3.74 eu per native residue (uniform), "
+                       "no electrostatics, no dCp",
+        "n_contacts": int(hmodel.contact_map.sr_contacts.sum()),
+        "level": "residue",
         "n_units": n_units,
         "method": "dsawl",
-        "dsc_fit": {k: fit[k] for k in ("vdw_J_mol", "ds_J_mol_K", "r2", "chi2_red", "n_points", "n_params", "T_peak")},
         "tm_model_K": round(float(t_m), 2),
         "barrier_kt_at_tm": round(float(met_tm.barrier_kt), 2),
         "fes_minima_default_n": [met_tm.rc_unfolded, met_tm.rc_ts, met_tm.rc_folded],
-        "tp_coordinate": "Q (fraction of native contacts, block_contacts weights)",
+        "tp_coordinate": "Q (fraction of native contacts, Henry binary map)",
         "q_unfolded": q_unfolded,
         "q_folded": q_folded,
         "tp_rule": "leave Q < q_unfolded, reach Q >= q_folded without returning below q_unfolded",
         "n_paths": n_paths,
         "seed": seed,
-        "dwell": dwell,
         "median_t_tp": round(float(np.median(tp_times)), 2),
         "elements": [(e.index, e.start + 1, e.end + 1) for e in elems],
         "helix_criterion": "element formed when >= max(1, len-2) consecutive residues native; "
@@ -559,22 +578,23 @@ def build_villin_tp_fig2(
         **boot,
     }
     summary_json.write_text(json.dumps(stats, indent=2) + "\n")
-    print(json.dumps({k: stats[k] for k in ("tm_model_K", "barrier_kt_at_tm", "q_unfolded", "q_folded", "mean_t_tp", "mean_t_tp_ci95", "first_helix_fraction", "first_helix_ci95")}))
-    print(json.dumps({k: v for k, v in dwell.items() if not isinstance(v, list)}))
+    print(json.dumps({k: stats[k] for k in ("tm_model_K", "barrier_kt_at_tm", "n_contacts", "q_unfolded", "q_folded", "mean_t_tp", "mean_t_tp_ci95", "order_fraction", "order_ci95")}))
 
     # Vertical layout: 3x2 top + 1 full-width panel on bottom
-    fig = plt.figure(figsize=(5.6, 8.2))
+    # Printed at 0.78\columnwidth (~2.6 in): canvas 1.5x smaller than the
+    # original 5.6 x 8.2 in so labels print ~1.5x larger (~6.6 pt)
+    fig = plt.figure(figsize=(5.6 / 1.5, 8.2 / 1.5))
     gs = gridspec.GridSpec(
         4,
         2,
         figure=fig,
         height_ratios=[0.92, 0.95, 0.95, 1.18],
-        hspace=0.44,
-        wspace=0.35,
-        left=0.13,
-        right=0.835,
+        hspace=0.78,
+        wspace=0.72,
+        left=0.16,
+        right=0.80,
         top=0.965,
-        bottom=0.06,
+        bottom=0.075,
     )
 
     # --- (A) Publication VMD/Tachyon cartoon of Villin HP35 ---
@@ -583,32 +603,32 @@ def build_villin_tp_fig2(
     ax_a.axis("off")
     # Clean helix & termini annotations matching Panels E and F
     # Label positions checked against the CA projection of 1YRF_aligned.pdb with the VMD rotation
-    ax_a.text(-0.06, 0.55, "H1", transform=ax_a.transAxes, fontsize=8.8, fontweight="bold", color="#4A235A")
+    ax_a.text(-0.16, 0.55, "H1", transform=ax_a.transAxes, fontsize=8.8, fontweight="bold", color="#4A235A")
     ax_a.text(0.20, 0.03, "H2", transform=ax_a.transAxes, fontsize=8.8, fontweight="bold", color="#4A235A")
     ax_a.text(0.93, 0.62, "H3", transform=ax_a.transAxes, fontsize=8.8, fontweight="bold", color="#4A235A")
     ax_a.text(0.25, 0.75, "N", transform=ax_a.transAxes, fontsize=7.8, fontweight="bold", color="#555555")
     ax_a.text(0.39, 0.90, "C", transform=ax_a.transAxes, fontsize=7.8, fontweight="bold", color="#555555")
-    ax_a.set_title("A  HP35 N68H (1YRF)", loc="left", fontsize=10.2, fontweight="bold", pad=4)
+    ax_a.set_title("A  HP35 (1YRF)", loc="left", fontsize=10.2, fontweight="bold", pad=4)
 
     # --- (B) Experimental DSC excess heat capacity fit (shared fit_dsc_cp protocol) ---
     ax_b = fig.add_subplot(gs[0, 1])
-    ax_b.scatter(T_dsc, cp_exp_kj, color="#C0392B", s=16, zorder=3, label="DSC exp.")
+    ax_b.scatter(T_dsc, cp_exp_kj, color="#C0392B", s=8, zorder=3, label="exp.")
     ax_b.plot(
         fit["T_grid"],
         fit["cp_grid"],
         color="black",
-        lw=1.7,
+        lw=1.4,
         zorder=4,
-        label=f"$R^2={fit['r2']:.3f}$",
+        label="fit",
     )
     ax_b.set_xlim(280, 405)
     ax_b.set_ylim(-0.2, 7.6)
     ax_b.set_xlabel("Temperature (K)")
-    ax_b.set_ylabel(r"$C_p^{\mathrm{ex}}$ (kJ mol$^{-1}$ K$^{-1}$)")
+    ax_b.set_ylabel(r"$C_p^{\mathrm{ex}}$ (kJ/mol/K)")
     ax_b.spines["top"].set_visible(False)
     ax_b.spines["right"].set_visible(False)
-    ax_b.legend(frameon=False, fontsize=7.2, loc="upper right", bbox_to_anchor=(1.02, 1.02), handlelength=1.4)
-    ax_b.set_title("B  DSC heat capacity", loc="left", fontsize=10.2, fontweight="bold", pad=4)
+    ax_b.legend(frameon=False, fontsize=7.2, loc="upper left", borderaxespad=0.1, handlelength=1.0)
+    ax_b.set_title("B  DSC", loc="left", fontsize=10.2, fontweight="bold", pad=4)
 
     # --- (C) Representative KMC folding time series ---
     ax_c = fig.add_subplot(gs[1, 0])
@@ -621,10 +641,10 @@ def build_villin_tp_fig2(
     ax_c.set_xlim(t_seg[0], t_seg[-1])
     ax_c.set_ylim(-0.02, 1.05)
     ax_c.set_xlabel(r"Time ($1/k_0$)")
-    ax_c.set_ylabel(r"Native contacts $Q$")
+    ax_c.set_ylabel(r"$Q$")
     ax_c.spines["top"].set_visible(False)
     ax_c.spines["right"].set_visible(False)
-    ax_c.set_title(f"C  KMC trajectory ({t_m:.0f} K)", loc="left", fontsize=10.2, fontweight="bold", pad=4)
+    ax_c.set_title(f"C  KMC, {t_m:.0f} K", loc="left", fontsize=10.2, fontweight="bold", pad=4)
 
     # --- (D) P(t_TP) ---
     ax_d = fig.add_subplot(gs[1, 1])
@@ -638,34 +658,33 @@ def build_villin_tp_fig2(
     ax_d.set_ylim(bottom=0.0)
     lo_t, hi_t = boot["mean_t_tp_ci95"]
     ax_d.axvline(boot["mean_t_tp"], color="#C0392B", ls="--", lw=1.0)
-    ax_d.text(0.97, 0.95, f"mean {boot['mean_t_tp']:.1f}\n[{lo_t:.1f}, {hi_t:.1f}]", transform=ax_d.transAxes,
+    ax_d.text(0.97, 0.95, f"mean {boot['mean_t_tp']:.0f}\n[{lo_t:.0f}, {hi_t:.0f}]", transform=ax_d.transAxes,
               ha="right", va="top", fontsize=7.6)
     ax_d.set_xlabel(r"$t_{\mathrm{TP}}$ ($1/k_0$)")
-    ax_d.set_ylabel(r"$P(t_{\mathrm{TP}})$ ($10^{-2}\,k_0$)")
+    ax_d.set_ylabel(r"$10^2\,P(t_{\mathrm{TP}})$")
     ax_d.spines["top"].set_visible(False)
     ax_d.spines["right"].set_visible(False)
     ax_d.set_title(
-        f"D  TP time ($N_{{\\mathrm{{TP}}}}={n_paths}$)",
+        "D  TP times",
         loc="left",
         fontsize=10.2,
         fontweight="bold",
         pad=4,
     )
 
-    # --- (E) Fraction of TPs by helix formation order ---
+    # --- (E) Distribution of helix formation orders (Henry et al. 2013 Fig. 5D) ---
     ax_e = fig.add_subplot(gs[2, :])
-    x = np.arange(len(first_keys))
-    ax_e.bar(x, first_vals, width=0.45, color="#8E44AD", edgecolor="none", yerr=first_err, capsize=3.0,
+    x = np.arange(len(order_keys))
+    ax_e.bar(x, order_vals, width=0.55, color="#C0392B", edgecolor="none", yerr=order_err, capsize=3.0,
              error_kw={"lw": 0.9})
-    ax_e.axhline(1.0 / len(first_keys), color="0.5", ls=":", lw=1.0)
     ax_e.set_xticks(x)
-    ax_e.set_xticklabels([f"H{h}" for h in first_keys], fontsize=9.2)
-    ax_e.set_ylim(0.0, max(0.6, float(np.max(np.array(first_vals) + first_err[1])) * 1.15))
-    ax_e.set_xlabel("Helix that forms first")
+    ax_e.set_xticklabels(order_keys, fontsize=9.2)
+    ax_e.set_ylim(0.0, max(0.5, float(np.max(order_vals + order_err[1])) * 1.15))
+    ax_e.set_xlabel("Order of helix formation")
     ax_e.set_ylabel("Fraction of TPs")
     ax_e.spines["top"].set_visible(False)
     ax_e.spines["right"].set_visible(False)
-    ax_e.set_title("E  First helix to form", loc="left", fontsize=10.2, fontweight="bold", pad=4)
+    ax_e.set_title("E", loc="left", fontsize=10.2, fontweight="bold", pad=4)
 
     # --- (F) Full-width time-rescaled residue folding profile + VMD SS sidebar ---
     ax_f = fig.add_subplot(gs[3, :])
@@ -694,7 +713,7 @@ def build_villin_tp_fig2(
     ax_f.set_xticklabels(["U", "0", "0.5", "1"])
     ax_f.set_xlabel(r"Fraction of transition path ($t / t_{\mathrm{TP}}$)")
     ax_f.set_ylabel("Residue number")
-    ax_f.set_title("F  Residue folding along transition paths", loc="left", fontsize=10.2, fontweight="bold", pad=4)
+    ax_f.set_title("F", loc="left", fontsize=10.2, fontweight="bold", pad=4)
 
     # VMD-colored helix sidebar
     ax_ss = ax_f.inset_axes([1.02, 0.0, 0.055, 1.0], transform=ax_f.transAxes)
@@ -738,12 +757,12 @@ def build_villin_tp_fig2(
     fig.savefig(MANUSCRIPT_FIG_DIR / "fig2_villin_tp_mechanisms.pdf")
     fig.savefig(MANUSCRIPT_FIG_DIR / "fig2_villin_tp_mechanisms.png", dpi=300)
     # traceable analysis copies
-    fig.savefig(OUT_DIR / "villin_tp_mechanisms_v2.pdf")
-    fig.savefig(OUT_DIR / "villin_tp_mechanisms_v2.png", dpi=300)
+    fig.savefig(OUT_DIR / "villin_tp_mechanisms_v3.pdf")
+    fig.savefig(OUT_DIR / "villin_tp_mechanisms_v3.png", dpi=300)
     plt.close(fig)
-    print("Saved fig2_villin_tp_mechanisms.pdf/.png and villin_tp_mechanisms_v2.pdf/.png")
+    print("Saved fig2_villin_tp_mechanisms.pdf/.png and villin_tp_mechanisms_v3.pdf/.png")
 
 
 if __name__ == "__main__":
     build_unified_fig1()
-    build_villin_tp_fig2(q_unfolded=0.09, q_folded=0.89, n_paths=1000, seed=42)
+    build_villin_tp_fig2(q_unfolded=0.05, q_folded=0.93, n_paths=1000, seed=42)
