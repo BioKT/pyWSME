@@ -39,7 +39,7 @@ PROTEINS = [
         "name": "CI2",
         "fold": r"$\alpha/\beta$",
         "pdb": DATA_DIR / "CI2.pdb",
-        "stride": DATA_DIR / "CI2_stride.txt",
+        "stride": None,
         "chain": None,
         "block_size": 2,
     },

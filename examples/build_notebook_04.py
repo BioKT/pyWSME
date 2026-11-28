@@ -28,8 +28,8 @@ $$C_p^{\\mathrm{ex}}(T) = T \\frac{\\partial^2 \\big(R T \\ln Z(T)\\big)}{\\part
 
 In this tutorial, we calibrate `pyWSME` energetics ($\\varepsilon_{\\mathrm{vdW}}$ and $\\Delta S$) directly against experimental heat capacity profiles (with unsubtracted physical $\\Delta C_p$ baselines where high-$T$ $C_p >$ low-$T$ $C_p$) across **two contrasting folding regimes** using a **single consistent protocol** — block-WSME ($L=2$, MDTraj DSSP secondary structure) solved with both the loop-closure approximation (**SSA+DSA+DSAw/L**, `method="dsawl"`) and the **Exact $2^N$** transfer-matrix solution (`method="exact"`):
 
-1. **Villin HP35 (`1YRF`, 35 aa)** — Fast-folding, low-barrier three-helix bundle; experimental DSC digitized from Henry, Best & Eaton (*PNAS*, 2013, Fig. 2C).
-2. **pfACBP (`pfACBP16mod1.pdb`, 90 aa)** — *"Quite two-state-like without being two-state"*; experimental DSC (`A16.dat`) with measurement uncertainties from Dani *et al.* (*Biochemistry*, 2023, `10.1021/acs.biochem.3c00449`).
+1. **Villin HP35 (HP35 N68H crystal structure (`1YRF`), used as structural template; 35 aa)** — Fast-folding, low-barrier three-helix bundle; experimental DSC digitized from Henry, Best & Eaton (*PNAS*, 2013, Fig. 2C). The model is built at pH 5.0, which selects the low-pH charge set, so His68 is charged (+1/2 on each ring N).
+2. **pfACBP (`pfACBP16mod1.pdb`, 90 aa)** — near-two-state DSC trace (*"quite two-state-like without being two-state"*) that the fitted model reproduces with a populated intermediate at $n/N_b \\approx 0.65$; experimental DSC (`A16.dat`) with measurement uncertainties from Dani *et al.* (*Biochemistry*, 2023, `10.1021/acs.biochem.3c00449`).
 
 Below each fitted heat-capacity profile and 1D free-energy surface, we also plot the residue-resolved folding probability map **$F_{\\mathrm{path}}$** ($p_i(n)$ as a function of the reaction coordinate $n/N_b$) so the folding mechanism can be read off directly.
 """
@@ -39,114 +39,18 @@ Below each fitted heat-capacity profile and 1D free-energy surface, we also plot
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-from scipy.interpolate import CubicSpline
-from scipy.optimize import least_squares
-
-from pywsme import WSMEModel, WSMEParameters, apply_publication_style
+from pywsme import WSMEModel, WSMEParameters, apply_publication_style, fit_dsc_cp
 from pywsme.plotting import FOLDING_CMAP
 
 apply_publication_style()
 
-
-def fit_dsc_cp(
-    model,
-    T_exp,
-    cp_exp_kj,
-    cp_err_kj=None,
-    *,
-    method="dsawl",
-    level="block",
-    baseline_mode="two_line",
-    t_pad=25.0,
-    n_grid=55,
-):
-    '''Fit WSME (vdw_energy, delta_s) to experimental DSC Cp(T) via variable projection.
-
-    The temperature grid is extended by ``t_pad`` K on both sides of the experimental
-    range before taking the second derivative via CubicSpline to eliminate boundary
-    extrapolation artifacts. Linear baseline terms are solved analytically at each
-    step via weighted least squares, so scipy.optimize.least_squares only optimizes
-    the 2 nonlinear WSME thermodynamic parameters (vdw_energy, delta_s).
-    '''
-    T_peak = float(T_exp[np.argmax(cp_exp_kj)])
-    # Step 1: anchor vdw_energy so initial Tm sits right on the experimental DSC peak
-    eps_init, _, _ = model.calibrate_vdw_energy(
-        target_tm=T_peak, method=method, level=level, tol=1e-4
-    )
-    T_grid = np.linspace(
-        max(220.0, float(T_exp.min()) - t_pad),
-        float(T_exp.max()) + t_pad,
-        n_grid,
-    )
-    T_plot_mask = (T_grid >= float(T_exp.min()) - 3.0) & (
-        T_grid <= float(T_exp.max()) + 3.0
-    )
-    w = np.ones_like(cp_exp_kj) if cp_err_kj is None else 1.0 / np.asarray(cp_err_kj)
-    T0 = 300.0
-
-    def _eval(vdw, ds):
-        model.params.vdw_energy = float(vdw)
-        model.params.delta_s = float(ds)
-        model.update_entropies()
-        log_z = np.empty_like(T_grid)
-        p_f = np.empty_like(T_grid)
-        for i, T in enumerate(T_grid):
-            res = model.solve(
-                method, level=level, temperature=float(T), compute_pathway=False, compute_2d=False
-            )
-            log_z[i] = res.log_z
-            p_f[i] = res.analyze(gas_constant=model.params.gas_constant).p_folded
-        free_e = model.params.gas_constant * T_grid * log_z
-        cp_ex = T_grid * CubicSpline(T_grid, free_e)(T_grid, 2)
-
-        cp_ex_e = np.interp(T_exp, T_grid, cp_ex)
-        pf_e = np.interp(T_exp, T_grid, p_f)
-        pu_e = 1.0 - pf_e
-        if baseline_mode == "none":
-            return cp_ex_e, cp_ex, np.array([])
-        if baseline_mode == "step":
-            X_e = np.column_stack([np.ones_like(pu_e), pu_e])
-            X_g = np.column_stack([np.ones_like(p_f), 1.0 - p_f])
-        else:
-            dT_e = T_exp - T0
-            dT_g = T_grid - T0
-            X_e = np.column_stack([pf_e, pf_e * dT_e, pu_e, pu_e * dT_e])
-            X_g = np.column_stack([p_f, p_f * dT_g, 1.0 - p_f, (1.0 - p_f) * dT_g])
-
-        coef, _, _, _ = np.linalg.lstsq(X_e * w[:, None], (cp_exp_kj - cp_ex_e) * w, rcond=None)
-        return cp_ex_e + X_e @ coef, cp_ex + X_g @ coef, coef
-
-    opt = least_squares(
-        lambda th: (_eval(th[0], th[1])[0] - cp_exp_kj) * w,
-        x0=[eps_init, model.params.delta_s],
-        bounds=([-0.25, -0.035], [-0.02, -0.004]),
-        xtol=1e-4,
-        ftol=1e-4,
-    )
-    cp_at_exp, cp_on_grid, coef = _eval(*opt.x)
-    r2 = 1.0 - np.sum((cp_at_exp - cp_exp_kj) ** 2) / np.sum((cp_exp_kj - cp_exp_kj.mean()) ** 2)
-    chi2 = float(np.mean(((cp_at_exp - cp_exp_kj) * w) ** 2))
-    res_tm = model.solve(
-        method, level=level, temperature=T_peak, compute_pathway=True, compute_2d=False
-    )
-    met_tm = res_tm.analyze(gas_constant=model.params.gas_constant)
-    return {
-        "method": method,
-        "level": level,
-        "vdw_J_mol": opt.x[0] * 1000.0,
-        "ds_J_mol_K": opt.x[1] * 1000.0,
-        "T_peak": T_peak,
-        "T_grid": T_grid[T_plot_mask],
-        "cp_grid": cp_on_grid[T_plot_mask],
-        "r2": r2,
-        "chi2_red": chi2,
-        "baseline_coef": coef,
-        "res_tm": res_tm,
-        "met_tm": met_tm,
-    }
+# All fits use the single shared protocol pywsme.fit_dsc_cp (also used for Fig. 2
+# of the paper): block L=2, Cp = T d2(RT lnZ)/dT2 from a cubic spline on a grid
+# padded 25 K beyond the data, and two-line (native/unfolded) baselines solved by
+# linear least squares at each step -> 2 nonlinear + 4 baseline = 6 parameters.
 """
     ),
-    md("## 4.1 Example 1: Villin HP35 (`1YRF`, Henry, Best & Eaton 2013)"),
+    md("## 4.1 Example 1: Villin HP35 (HP35 N68H crystal structure (`1YRF`), used as structural template; Henry, Best & Eaton 2013)"),
     code(
         """
 dsc_villin = pd.read_csv("data/henry2013_fig2c_dsc.csv")
@@ -159,7 +63,8 @@ for meth in ("dsawl", "exact"):
         "../tests/data/1YRF.pdb", pH=5.0, block_size=2
     )
     fits_vil[meth] = fit_dsc_cp(
-        m_vil, T_vil, cp_vil, method=meth, level="block", baseline_mode="two_line"
+        m_vil, T_vil, cp_vil, method=meth, level="block", baseline_mode="two_line",
+        compute_pathway=True,
     )
     f = fits_vil[meth]
     print(
@@ -181,13 +86,15 @@ for meth in ("dsawl", "exact"):
         "../tests/data/pfACBP16mod1.pdb", chain="A", block_size=2
     )
     fits_acbp[meth] = fit_dsc_cp(
-        m_acbp, T_acbp, cp_acbp, err_acbp, method=meth, level="block", baseline_mode="two_line"
+        m_acbp, T_acbp, cp_acbp, err_acbp, method=meth, level="block", baseline_mode="two_line",
+        compute_pathway=True,
     )
     f = fits_acbp[meth]
     print(
         f"pfACBP      [block L=2 | {meth:5s}]: vdw = {f['vdw_J_mol']:6.2f} J/mol, "
         f"dS = {f['ds_J_mol_K']:6.2f} J/(mol K), R^2 = {f['r2']:.4f}, "
-        f"chi^2_r = {f['chi2_red']:.2f}, barrier = {f['met_tm'].barrier_kt:.2f} RT"
+        f"chi^2_r = {f['chi2_red']:.2f} ({f['n_points']} pts - {f['n_params']} params), "
+        f"barrier = {f['met_tm'].barrier_kt:.2f} RT"
     )
 """
     ),
@@ -212,7 +119,7 @@ fig, axes = plt.subplots(3, 2, figsize=(8.8, 8.8), gridspec_kw={"height_ratios":
 
 datasets = [
     ("A  Villin HP35 (35 aa, low barrier)", T_vil, cp_vil, None, fits_vil, r"$C_p^{\mathrm{ex}}$ (kJ mol$^{-1}$ K$^{-1}$)", "C", "E"),
-    ("B  pfACBP (90 aa, two-state-like)", T_acbp, cp_acbp, err_acbp, fits_acbp, r"$C_p$ (kJ mol$^{-1}$ K$^{-1}$)", "D", "F"),
+    ("B  pfACBP (90 aa, populated intermediate)", T_acbp, cp_acbp, err_acbp, fits_acbp, r"$C_p$ (kJ mol$^{-1}$ K$^{-1}$)", "D", "F"),
 ]
 
 im_last = None

@@ -21,11 +21,13 @@ at single-residue resolution.
 from __future__ import annotations
 
 import time
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Optional, Sequence, Tuple
+from typing import Dict, Optional, Sequence, Tuple, Union
 
 import numpy as np
+from scipy.interpolate import CubicSpline
 from scipy.optimize import brentq
 from scipy.special import logsumexp
 
@@ -219,20 +221,25 @@ class WSMEResult:
     wall_time_s: float = 0.0
     coupling: Optional[CouplingResult] = None
 
-    def analyze(self, gas_constant: float = 0.008314) -> "LandscapeMetrics":
+    def analyze(
+        self, gas_constant: float = 0.008314, dividing_rc: Union[int, float, str] = "half"
+    ) -> "LandscapeMetrics":
         """Extract two-state classification, barriers, and basin populations.
 
         Parameters
         ----------
         gas_constant : float, default=0.008314
             Ideal gas constant :math:`R` in kJ/(mol*K).
+        dividing_rc : {"half"} or int or float, default="half"
+            U/F dividing surface for ``delta_g_uf_kj`` (see
+            :func:`analyze_landscape`).
 
         Returns
         -------
         LandscapeMetrics
             Quantitative thermodynamic and barrier descriptors.
         """
-        return analyze_landscape(self, gas_constant=gas_constant)
+        return analyze_landscape(self, gas_constant=gas_constant, dividing_rc=dividing_rc)
 
     def kramers_rate(
         self, d0: float = 2.0e8, gas_constant: float = 0.008314
@@ -319,11 +326,22 @@ class LandscapeMetrics:
     mean_nativeness : float
         Equilibrium mean fractional nativeness :math:`\\langle n \\rangle / N`.
     delta_g_uf_kj : float
-        Folding free energy :math:`\\Delta G_{U\\to F} = -RT\\ln(P_F/P_U)` in kJ/mol.
+        Folding free energy :math:`\\Delta G_{U\\to F} = -RT\\ln(P_F/P_U)` in kJ/mol,
+        with U and F separated by the fixed dividing surface ``dividing_rc``
+        (default :math:`n = N/2`). This is the quantity targeted by
+        :meth:`WSMEModel.calibrate_to_stability`.
     barrier_fold_kj : float
         Directional folding barrier :math:`F(n^\\ddagger) - F(n_U)` in kJ/mol.
     barrier_unfold_kj : float
         Directional unfolding barrier :math:`F(n^\\ddagger) - F(n_F)` in kJ/mol.
+    delta_g_uf_ts_kj : float
+        :math:`-RT\\ln(p_{\\mathrm{folded}}/p_{\\mathrm{unfolded}})` with the basins split at
+        the barrier top (or at the grid midpoint when there is no barrier), i.e.
+        the split used for ``p_unfolded``/``p_folded`` and for :math:`T_m`.
+    dividing_rc : float
+        Dividing surface (in units of :math:`n`) used for ``delta_g_uf_kj``;
+        states with :math:`n` below it count as U, above it as F, and a state
+        exactly on it is split half and half.
     """
 
     temperature: float
@@ -339,13 +357,50 @@ class LandscapeMetrics:
     delta_g_uf_kj: float
     barrier_fold_kj: float = 0.0
     barrier_unfold_kj: float = 0.0
+    delta_g_uf_ts_kj: float = 0.0
+    dividing_rc: float = 0.0
+
+
+def _resolve_dividing_rc(dividing_rc: Union[int, float, str], n_max: int) -> float:
+    """Dividing surface in units of n: "half" -> N/2, float in (0, 1) -> fraction of N, int -> n."""
+    if isinstance(dividing_rc, str):
+        if dividing_rc != "half":
+            raise ValueError('dividing_rc must be "half", an int n, or a float fraction of N')
+        return 0.5 * n_max
+    if isinstance(dividing_rc, (bool, np.bool_)):
+        raise ValueError("dividing_rc must not be a bool")
+    if isinstance(dividing_rc, (int, np.integer)):
+        return float(dividing_rc)
+    frac = float(dividing_rc)
+    if not 0.0 < frac < 1.0:
+        raise ValueError("a float dividing_rc is a fraction of N and must lie in (0, 1)")
+    return frac * n_max
+
+
+def _dg_uf_at_dividing_surface(rc, log_p, RT: float, div: float) -> float:
+    """-RT ln(P_F/P_U) with U = {n < div}, F = {n > div}, a state at n == div split 50/50."""
+    rc = np.asarray(rc, dtype=np.float64)
+    on = np.isclose(rc, div)
+    lo = (rc < div) & ~on
+    hi = (rc > div) & ~on
+    half = np.log(0.5)
+    log_pu = logsumexp(np.concatenate([log_p[lo], log_p[on] + half]))
+    log_pf = logsumexp(np.concatenate([log_p[hi], log_p[on] + half]))
+    return float(-RT * (log_pf - log_pu))
 
 
 def analyze_landscape(
     result: WSMEResult,
     gas_constant: float = 0.008314,
+    dividing_rc: Union[int, float, str] = "half",
 ) -> LandscapeMetrics:
-    """Extract barrier, basin populations, and nativeness from a 1D FES."""
+    """Extract barrier, basin populations, and nativeness from a 1D FES.
+
+    ``dividing_rc`` fixes the U/F dividing surface for ``delta_g_uf_kj``
+    (default ``"half"``: :math:`n = N/2`; a float is a fraction of :math:`N`,
+    an int is :math:`n` itself). Basin populations ``p_unfolded``/``p_folded``
+    are still split at the barrier top (see ``delta_g_uf_ts_kj``).
+    """
     rc = np.asarray(result.rc, dtype=np.int32)
     fes = np.asarray(result.fes_1d, dtype=np.float64)
     RT = gas_constant * result.temperature
@@ -420,7 +475,9 @@ def analyze_landscape(
 
     p_u = max(p_u, 1e-300)
     p_f = max(p_f, 1e-300)
-    dg_uf = float(-RT * np.log(p_f / p_u))
+    dg_uf_ts = float(-RT * np.log(p_f / p_u))
+    div = _resolve_dividing_rc(dividing_rc, n_max)
+    dg_uf = _dg_uf_at_dividing_surface(rc, log_p, RT, div)
 
     return LandscapeMetrics(
         temperature=float(result.temperature),
@@ -436,6 +493,8 @@ def analyze_landscape(
         delta_g_uf_kj=dg_uf,
         barrier_fold_kj=barrier_fold_kj,
         barrier_unfold_kj=barrier_unfold_kj,
+        delta_g_uf_ts_kj=dg_uf_ts,
+        dividing_rc=div,
     )
 
 
@@ -1391,12 +1450,27 @@ class WSMEModel:
 
         # Excess heat capacity C_p(T) = T * d^2(R T ln Z) / dT^2 (kJ/(mol*K))
         free_e = self.params.gas_constant * temps * log_zs
-        if len(temps) >= 3:
-            d1 = np.gradient(free_e, temps)
-            d2 = np.gradient(d1, temps)
-            cp = temps * d2
+        # A cubic spline through 3 points is a parabola (constant second
+        # derivative), so at least 4 distinct temperatures are required.
+        cp = np.full_like(temps, np.nan)
+        order = np.argsort(temps)
+        t_sorted = temps[order]
+        if len(temps) < 4:
+            warnings.warn(
+                "heat_capacity needs >= 4 temperatures; returning NaN.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        elif not np.all(np.diff(t_sorted) > 0.0):
+            warnings.warn(
+                "heat_capacity requires distinct temperatures "
+                "(repeated values found); returning NaN.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         else:
-            cp = np.full_like(temps, np.nan)
+            cs = CubicSpline(t_sorted, free_e[order])
+            cp = temps * cs(temps, 2)
 
         return {
             "temperatures": temps,
@@ -1599,11 +1673,19 @@ class WSMEModel:
         n_scan: int = 24,
         tol: float = 1e-5,
         update_params: bool = True,
+        dividing_rc: Union[int, float, str] = "half",
     ) -> Tuple[float, WSMEResult, LandscapeMetrics]:
-        """Calibrate ``vdw_energy`` to match experimental stability at ``temperature``."""
+        """Calibrate ``vdw_energy`` to match experimental stability at ``temperature``.
+
+        The stability is :math:`\\Delta G_u = -\\Delta G_{U\\to F} = RT\\ln(P_F/P_U)`
+        with U and F separated by the fixed dividing surface ``dividing_rc``
+        (default ``"half"``: :math:`n = N/2`; see :func:`analyze_landscape`).
+        The same surface is used for the returned metrics, so
+        ``-met.delta_g_uf_kj`` equals ``target_dg_unfold_kj`` to within the
+        root-finding tolerance, whether or not the landscape has a barrier.
+        """
         orig_eps = self.params.vdw_energy
         orig_T = self.params.temperature
-        RT = self.params.gas_constant * temperature
         target_dg_uf = -float(target_dg_unfold_kj)
 
         def _eval_full(eps_val: float) -> Tuple[WSMEResult, LandscapeMetrics]:
@@ -1615,24 +1697,19 @@ class WSMEModel:
                 compute_pathway=False,
                 compute_2d=False,
             )
-            met = analyze_landscape(res, gas_constant=self.params.gas_constant)
+            met = analyze_landscape(
+                res, gas_constant=self.params.gas_constant, dividing_rc=dividing_rc
+            )
             return res, met
 
-        def _dg_at_div(res: WSMEResult, div_rc: int) -> float:
-            fes = res.fes_1d
-            finite = np.isfinite(fes)
-            lp = np.full_like(fes, -np.inf)
-            lp[finite] = -fes[finite] / RT
-            lp -= logsumexp(lp[finite])
-            idx = int(np.searchsorted(res.rc, div_rc))
-            idx = min(max(idx, 1), len(lp) - 2)
-            log_pu = float(logsumexp(lp[:idx]))
-            log_pf = float(logsumexp(lp[idx:]))
-            return -RT * (log_pf - log_pu)
+        def _obj(eps_val: float) -> float:
+            return _eval_full(eps_val)[1].delta_g_uf_kj - target_dg_uf
 
-        def _bracket_and_solve(obj_fn) -> float:
+        try:
+            # More negative vdw_energy -> more stable -> lower dG_UF: objective
+            # decreases with |eps|, so bracket a sign change on a grid.
             eps_grid = np.linspace(eps_min, eps_max, n_scan)
-            objs = np.array([obj_fn(float(e)) for e in eps_grid])
+            objs = np.array([_obj(float(e)) for e in eps_grid])
             bracket = None
             for idx in range(len(eps_grid) - 1):
                 if objs[idx] <= 0.0 and objs[idx + 1] >= 0.0:
@@ -1643,42 +1720,12 @@ class WSMEModel:
                     f"Could not bracket vdw_energy in [{eps_min}, {eps_max}] kJ/mol "
                     f"for dG_u={target_dg_unfold_kj} kJ/mol at {temperature} K."
                 )
-            return float(brentq(obj_fn, bracket[0], bracket[1], xtol=tol))
-
-        try:
-            _, res_mid, met_mid = self.calibrate_vdw_energy(
-                target_tm=temperature,
-                method=method,
-                level=level,
-                eps_min=eps_min,
-                eps_max=eps_max,
-                n_scan=n_scan,
-                tol=1e-4,
-                update_params=False,
-            )
-            div_rc = (
-                met_mid.rc_ts
-                if met_mid.is_two_state
-                else int(res_mid.rc[len(res_mid.rc) // 2])
-            )
-
-            eps_cal = _bracket_and_solve(
-                lambda e: _dg_at_div(_eval_full(e)[0], div_rc) - target_dg_uf
-            )
-            res_cal, met_cal = _eval_full(eps_cal)
-
-            if met_cal.is_two_state and met_cal.rc_ts != div_rc:
-                div_rc2 = met_cal.rc_ts
-                eps_try = _bracket_and_solve(
-                    lambda e: _dg_at_div(_eval_full(e)[0], div_rc2) - target_dg_uf
-                )
-                res_try, met_try = _eval_full(eps_try)
-                if met_try.is_two_state:
-                    eps_cal = eps_try
-
+            eps_cal = float(brentq(_obj, bracket[0], bracket[1], xtol=tol))
             self.params.vdw_energy = eps_cal
             res_cal = self.solve(method=method, level=level, temperature=temperature)
-            met_cal = analyze_landscape(res_cal, gas_constant=self.params.gas_constant)
+            met_cal = analyze_landscape(
+                res_cal, gas_constant=self.params.gas_constant, dividing_rc=dividing_rc
+            )
         finally:
             if not update_params:
                 self.params.vdw_energy = orig_eps
