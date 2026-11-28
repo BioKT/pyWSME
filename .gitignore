@@ -10,3 +10,4 @@ coverage.xml
 manuscript/
 benchmarks/output/
 _build/
+uv.lock

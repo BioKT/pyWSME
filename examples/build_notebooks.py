@@ -300,6 +300,10 @@ This notebook illustrates `pyWSME`'s kinetic and mechanistic analysis on the can
    - Transition-path time distribution $P(t_{\\mathrm{TP}})$,
    - Secondary-structure helix formation order fractions (`123`, `132`, `213`, `231`, `312`, `321`),
    - Time-rescaled residue folding probabilities $P_i(t/t_{\\mathrm{TP}})$ along transition paths.
+
+Transition paths are defined, following Henry, Best & Eaton (*PNAS*, 2013), on the fraction of native contacts $Q$: a path leaves $Q < Q_U = 0.09$ and reaches $Q \\ge Q_F = 0.89$ without returning below $Q_U$.
+
+*Note:* this notebook uses the `2F4K` structure at single-residue resolution as a self-contained example. The paper (Fig. 2) instead uses the HP35 N68H crystal structure (`1YRF`) as structural template, at block level ($L=2$), with energetics fitted to DSC data (Notebook 4), so the numbers here differ from those in the paper.
 """
     ),
     code(
@@ -359,14 +363,17 @@ tp = villin.simulate_transition_paths(
     level="residue",
     temperature=361.0,
     n_paths=500,
-    max_steps=2_000_000,
-    rc_unfolded=max(5, met_tm.rc_unfolded),
-    rc_folded=min(29, met_tm.rc_folded),
+    max_steps=5_000_000,
+    q_unfolded=0.09,
+    q_folded=0.89,
     elements=elems,
     seed=42,
 )
 print(f"Collected {tp.n_paths} transition paths at T = {tp.temperature:.1f} K")
+print(f"Mean t_TP = {tp.tp_times.mean():.2f} {tp.time_unit}")
 print("Helix formation order fractions:", {k: round(v, 3) for k, v in tp.mechanism_fractions.items()})
+first = {h: sum(v for k, v in tp.mechanism_fractions.items() if k[0] == h) for h in "123"}
+print("Fraction of TPs in which each helix forms first:", {f"H{h}": round(v, 3) for h, v in first.items()})
 
 fig = tp.plot_summary(title=f"Villin HP35 (2F4K) Transition-Path Analysis ($N_{{TP}}={tp.n_paths}$, T = 361 K)")
 plt.show()
