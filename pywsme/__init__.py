@@ -29,6 +29,7 @@ from .model import (
     analyze_landscape,
     kramers_log_folding_rate,
 )
+from .dsc import BASELINE_N_COEF, fit_dsc_cp
 from .kinetics import (
     SecondaryStructureElement,
     TransitionPathResult,
@@ -49,6 +50,8 @@ from .plotting import (
 
 __all__ = [
     "__version__",
+    "fit_dsc_cp",
+    "BASELINE_N_COEF",
     "ProteinStructure",
     "ContactMap",
     "parse_pdb",
