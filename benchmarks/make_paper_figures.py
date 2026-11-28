@@ -763,6 +763,50 @@ def build_villin_tp_fig2(
     print("Saved fig2_villin_tp_mechanisms.pdf/.png and villin_tp_mechanisms_v3.pdf/.png")
 
 
+def _henry_tp_row(args):
+    """One sensitivity row: Henry-model TPs at (q_u, q_f, T); T=None means model Tm."""
+    q_u, q_f, temperature, n_paths, seed = args
+    hmodel = _henry2013_model(DATA_DIR / "1YRF.pdb")
+    t_m, _, _ = hmodel.find_melting_temperature(method="dsawl", level="residue", tol=0.01)
+    T = t_m if temperature is None else temperature
+    elems = detect_ss_elements(hmodel.contact_map.ss_mask, ss_codes=hmodel.contact_map.ss_codes, min_length=4)
+    tp = hmodel.simulate_transition_paths(
+        level="residue", temperature=T, n_paths=n_paths, max_steps=200_000_000,
+        q_unfolded=q_u, q_folded=q_f, elements=elems, max_traj_points=1, seed=seed,
+    )
+    boot = _bootstrap_tp_stats(tp.tp_times, dict(tp.mechanism_counts))
+    frac = boot["order_fraction"]
+    return {
+        "q_unfolded": q_u, "q_folded": q_f, "temperature_K": round(float(T), 2),
+        "at_model_tm": temperature is None, "n_paths": int(tp.n_paths),
+        "h3_last": round(frac.get("123", 0.0) + frac.get("213", 0.0), 3),
+        **boot,
+    }
+
+
+def villin_tp_sensitivity(n_paths: int = 1000, seed: int = 42) -> None:
+    """Supplementary Table S4: Henry-model TP statistics vs. Q boundaries and T.
+
+    Rows vary Q_U (0.05, 0.10, 0.20) at Q_F = 0.93 and Q_F (0.89, 0.97) at
+    Q_U = 0.05 at the model Tm, plus the main-text boundaries at 354 K, the
+    temperature of Henry et al. (2013) Fig. 5. Writes
+    ``benchmarks/output/villin_tp_sensitivity_v3.json``.
+    """
+    from multiprocessing import Pool
+
+    grid = [
+        (0.05, 0.93, None), (0.10, 0.93, None), (0.20, 0.93, None),
+        (0.05, 0.89, None), (0.05, 0.97, None), (0.05, 0.93, 354.0),
+    ]
+    with Pool(len(grid)) as pool:
+        rows = pool.map(_henry_tp_row, [(qu, qf, T, n_paths, seed) for qu, qf, T in grid])
+    out = OUT_DIR / "villin_tp_sensitivity_v3.json"
+    out.write_text(json.dumps(rows, indent=2) + "\n")
+    for r in rows:
+        print(r["q_unfolded"], r["q_folded"], r["temperature_K"], round(r["mean_t_tp"], 1),
+              {k: round(v, 3) for k, v in r["order_fraction"].items()}, "H3 last", r["h3_last"])
+
+
 if __name__ == "__main__":
     build_unified_fig1()
     build_villin_tp_fig2(q_unfolded=0.05, q_folded=0.93, n_paths=1000, seed=42)
