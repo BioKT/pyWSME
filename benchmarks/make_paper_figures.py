@@ -6,7 +6,10 @@ Generate the two publication figures for the pyWSME Bioinformatics Applications 
       * Row 1: small VMD/Tachyon cartoon (extending left of the PMF y-axis) +
                small split residue/block contact map
       * Row 2: single-residue (L=1) 1D FES for SSA, DSA, DSAw/L, Exact 2^N
-      * Row 3: block-WSME (L=2, 2, 3) 1D FES for SSA, DSA, DSAw/L, Exact 2^N
+      * Row 3: residue folding pathway p_i(n) (block dsawl at Tm)
+
+- Supplementary Figure S1 (figS1_block_fes.pdf):
+    block-WSME (L=2, 2, 3) 1D FES for SSA, DSA, DSAw/L, Exact 2^N
 
 - Figure 2 (fig2_villin_tp_mechanisms.pdf; analysis copy benchmarks/output/villin_tp_mechanisms_v2.pdf):
     Villin HP35 with ONE parameter set, from the Notebook 4 DSC fit
@@ -84,6 +87,47 @@ PROTEINS = [
 ]
 
 
+def _plot_fes_panel(ax, model, pid, level, tm_lookup, label):
+    """Plot the 1D FES of all solvers at their own Tm; return legend handles."""
+    cmap = model.contact_map
+    y_tops = []
+    for method in VALID_METHODS:
+        res = model.solve(
+            method,
+            level=level,
+            temperature=tm_lookup[(pid, level, method)],
+            compute_pathway=False,
+            compute_2d=False,
+        )
+        st = METHOD_STYLES[method]
+        lw = 2.0 if method in ("dsawl", "exact") else 1.5
+        ax.plot(res.rc_fraction, res.fes_1d, label=st["label"],
+                color=st["color"], ls=st["ls"], lw=lw)
+        interior = res.fes_1d[1:]
+        finite = interior[np.isfinite(interior)]
+        if len(finite):
+            y_tops.append(float(np.percentile(finite, 96)))
+
+    ymax = max(25.0, min(max(y_tops) * 1.25, 72.0))
+    ax.set_ylim(-1.5, ymax)
+    ax.set_xlim(0.0, 1.0)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    tag = (
+        f"Residue ($N={cmap.n_res}$)"
+        if level == "residue"
+        else f"Block ($L={cmap.block_size}, N_b={cmap.n_blocks}$)"
+    )
+    ax.set_title(f"{label}  {tag}", loc="left", fontsize=12.2,
+                 fontweight="bold", pad=6)
+    return ax.get_legend_handles_labels()
+
+
+def _load_tm_lookup():
+    summary = json.loads((OUT_DIR / "benchmark_summary.json").read_text())
+    return {(r["protein"], r["level"], r["method"]): r["tm_K"] for r in summary}
+
+
 def build_unified_fig1(rerender_vmd: bool = False) -> None:
     """Build unified Figure 1 with larger PMF fonts and cartoons reaching left of y-axis."""
     apply_publication_style()
@@ -96,12 +140,10 @@ def build_unified_fig1(rerender_vmd: bool = False) -> None:
         }
     )
 
-    summary = json.loads((OUT_DIR / "benchmark_summary.json").read_text())
-    tm_lookup = {
-        (r["protein"], r["level"], r["method"]): r["tm_K"] for r in summary
-    }
+    tm_lookup = _load_tm_lookup()
 
-    fig = plt.figure(figsize=(10.6, 9.2))
+    # Block-level FES are in Supplementary Fig. S1 (build_block_fes_si).
+    fig = plt.figure(figsize=(10.6, 7.2))
     # Separate top GridSpec (Row 0: cartoons + contact maps) and bottom GridSpec
     # (Rows 1-3: Residue FES, Block FES, Folding pathway) so the solver legend sits
     # cleanly between the structures and the free-energy panels.
@@ -112,23 +154,23 @@ def build_unified_fig1(rerender_vmd: bool = False) -> None:
         wspace=0.27,
         left=0.082,
         right=0.912,
-        top=0.938,
-        bottom=0.775,
+        top=0.925,
+        bottom=0.715,
     )
     gs_bot = gridspec.GridSpec(
-        3,
+        2,
         3,
         figure=fig,
-        height_ratios=[1.0, 1.0, 1.0],
+        height_ratios=[1.0, 1.0],
         hspace=0.38,
         wspace=0.27,
         left=0.082,
         right=0.912,
-        top=0.688,
-        bottom=0.070,
+        top=0.610,
+        bottom=0.090,
     )
 
-    row_labels = [["A", "B", "C"], ["D", "E", "F"], ["G", "H", "I"], ["J", "K", "L"]]
+    row_labels = [["A", "B", "C"], ["D", "E", "F"], ["G", "H", "I"]]
     legend_handles = None
     legend_labels = None
     im_fpath = None
@@ -242,61 +284,18 @@ def build_unified_fig1(rerender_vmd: bool = False) -> None:
             fontweight="bold",
         )
 
-        # --- Rows 1 & 2 (gs_bot rows 0 & 1): single-residue and block 1D FES ---
-        for row_idx, level in enumerate(("residue", "block"), start=1):
-            ax = fig.add_subplot(gs_bot[row_idx - 1, col])
-            y_tops = []
-            for method in VALID_METHODS:
-                t_m = tm_lookup[(pid, level, method)]
-                res = model.solve(
-                    method,
-                    level=level,
-                    temperature=t_m,
-                    compute_pathway=False,
-                    compute_2d=False,
-                )
-                st = METHOD_STYLES[method]
-                lw = 2.0 if method in ("dsawl", "exact") else 1.5
-                ax.plot(
-                    res.rc_fraction,
-                    res.fes_1d,
-                    label=st["label"],
-                    color=st["color"],
-                    ls=st["ls"],
-                    lw=lw,
-                )
-                interior = res.fes_1d[1:]
-                finite = interior[np.isfinite(interior)]
-                if len(finite):
-                    y_tops.append(float(np.percentile(finite, 96)))
+        # --- Row 1 (gs_bot row 0): single-residue 1D FES ---
+        ax = fig.add_subplot(gs_bot[0, col])
+        handles = _plot_fes_panel(ax, model, pid, "residue", tm_lookup,
+                                  row_labels[1][col])
+        if legend_handles is None:
+            legend_handles, legend_labels = handles
+        ax.set_xticklabels([])
+        if col == 0:
+            ax.set_ylabel(r"Free energy (kJ mol$^{-1}$)")
 
-            if legend_handles is None:
-                legend_handles, legend_labels = ax.get_legend_handles_labels()
-
-            ymax = max(25.0, min(max(y_tops) * 1.25, 72.0))
-            ax.set_ylim(-1.5, ymax)
-            ax.set_xlim(0.0, 1.0)
-            ax.spines["top"].set_visible(False)
-            ax.spines["right"].set_visible(False)
-
-            tag = (
-                f"Residue ($N={n_res}$)"
-                if level == "residue"
-                else f"Block ($L={bsize}, N_b={n_blk}$)"
-            )
-            ax.set_title(
-                f"{row_labels[row_idx][col]}  {tag}",
-                loc="left",
-                fontsize=12.2,
-                fontweight="bold",
-                pad=6,
-            )
-            ax.set_xticklabels([])
-            if col == 0:
-                ax.set_ylabel(r"Free energy (kJ mol$^{-1}$)")
-
-        # --- Row 3 (gs_bot row 2): Residue folding probability map F_path = p_i(n) ---
-        ax_fp = fig.add_subplot(gs_bot[2, col])
+        # --- Row 2 (gs_bot row 1): Residue folding probability map F_path = p_i(n) ---
+        ax_fp = fig.add_subplot(gs_bot[1, col])
         t_m_blk = tm_lookup[(pid, "block", "dsawl")]
         res_fp = model.solve(
             "dsawl",
@@ -321,7 +320,7 @@ def build_unified_fig1(rerender_vmd: bool = False) -> None:
         if col == 0:
             ax_fp.set_ylabel("Residue index")
         ax_fp.set_title(
-            f"{row_labels[3][col]}  " + r"Folding pathway $p_i(n)$",
+            f"{row_labels[2][col]}  " + r"Folding pathway $p_i(n)$",
             loc="left",
             fontsize=12.2,
             fontweight="bold",
@@ -342,7 +341,7 @@ def build_unified_fig1(rerender_vmd: bool = False) -> None:
         legend_handles,
         legend_labels,
         loc="center",
-        bbox_to_anchor=(0.50, 0.738),
+        bbox_to_anchor=(0.50, 0.668),
         ncol=4,
         frameon=False,
         fontsize=12.2,
@@ -353,6 +352,43 @@ def build_unified_fig1(rerender_vmd: bool = False) -> None:
         fig.savefig(dest / "fig1_fes_comparison.png", dpi=300)
     plt.close(fig)
     print("Saved unified fig1_fes_comparison.pdf/.png")
+
+
+def build_block_fes_si() -> None:
+    """Supplementary Fig. S1: block-WSME 1D FES (moved from main Fig. 1)."""
+    apply_publication_style()
+    mpl.rcParams.update(
+        {
+            "axes.labelsize": 13.0,
+            "xtick.labelsize": 11.4,
+            "ytick.labelsize": 11.4,
+            "legend.fontsize": 12.2,
+        }
+    )
+    tm_lookup = _load_tm_lookup()
+    fig, axes = plt.subplots(1, 3, figsize=(10.6, 3.4))
+    fig.subplots_adjust(left=0.082, right=0.985, top=0.78, bottom=0.17,
+                        wspace=0.27)
+    for col, (prot, ax) in enumerate(zip(PROTEINS, axes)):
+        model = WSMEModel.from_pdb(
+            prot["pdb"],
+            chain=prot["chain"],
+            stride_path=prot["stride"],
+            block_size=prot["block_size"],
+        )
+        short = {"CI2": "CI2", "FynSH3": "FynSH3", "AdK": "AdK"}[prot["id"]]
+        handles = _plot_fes_panel(ax, model, prot["id"], "block", tm_lookup,
+                                  f"{'ABC'[col]}  {short}:")
+        ax.set_xlabel("Fraction of native units ($n / N$)")
+        if col == 0:
+            ax.set_ylabel(r"Free energy (kJ mol$^{-1}$)")
+    fig.legend(*handles, loc="upper center", bbox_to_anchor=(0.5, 1.0),
+               ncol=4, frameon=False, fontsize=12.2)
+    for dest in (OUT_DIR, MANUSCRIPT_FIG_DIR):
+        fig.savefig(dest / "figS1_block_fes.pdf")
+        fig.savefig(dest / "figS1_block_fes.png", dpi=300)
+    plt.close(fig)
+    print("Saved figS1_block_fes.pdf/.png")
 
 
 def _bootstrap_tp_stats(tp_times, mech_counts, n_boot=2000, seed=0):
@@ -746,4 +782,4 @@ def build_villin_tp_fig2(
 
 if __name__ == "__main__":
     build_unified_fig1()
-    build_villin_tp_fig2(q_unfolded=0.09, q_folded=0.89, n_paths=1000, seed=42)
+    build_block_fes_si()
