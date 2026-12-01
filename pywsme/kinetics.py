@@ -10,7 +10,13 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from .model import WSMEModel, _build_prefix_2d, _rect_sum, analyze_landscape
+from .model import (
+    WSMEModel,
+    _build_interaction_prefix,
+    _build_prefix_2d,
+    _rect_sum,
+    analyze_landscape,
+)
 
 
 @dataclass(frozen=True)
@@ -349,7 +355,7 @@ def simulate_transition_paths(
     emap = model._screened_elec_matrix(T, level=level)
     pe = _build_prefix_2d(eps).tolist()
     pc = _build_prefix_2d(cmap).tolist()
-    pel = _build_prefix_2d(np.abs(emap)).tolist()
+    pint = _build_interaction_prefix(cmap, emap).tolist()
     q_total = float(np.sum(cmap))
     inv_q_total = 1.0 / q_total if q_total > 0.0 else 0.0
     ps = np.concatenate(([0.0], np.cumsum(log_z_unit))).tolist()
@@ -415,9 +421,8 @@ def simulate_transition_paths(
                 (a1, b1), (a2, b2) = new_islands[0], new_islands[1]
                 b1p, b2p = b1 + 1, b2 + 1
                 has_inter = (
-                    (pc[b1p][b2p] - pc[a1][b2p] - pc[b1p][a2] + pc[a1][a2]) != 0.0
-                    or (pel[b1p][b2p] - pel[a1][b2p] - pel[b1p][a2] + pel[a1][a2]) != 0.0
-                )
+                    pint[b1p][b2p] - pint[a1][b2p] - pint[b1p][a2] + pint[a1][a2]
+                ) > 0
                 if not has_inter:
                     new_loop = False
 
@@ -434,9 +439,8 @@ def simulate_transition_paths(
             (a1, b1), (a2, b2) = islands[0], islands[1]
             b1p, b2p = b1 + 1, b2 + 1
             has_inter = (
-                (pc[b1p][b2p] - pc[a1][b2p] - pc[b1p][a2] + pc[a1][a2]) != 0.0
-                or (pel[b1p][b2p] - pel[a1][b2p] - pel[b1p][a2] + pel[a1][a2]) != 0.0
-            )
+                pint[b1p][b2p] - pint[a1][b2p] - pint[b1p][a2] + pint[a1][a2]
+            ) > 0
             if has_inter:
                 new_loop = not loop_closed
                 new_lw = _state_log_weight_fast(
