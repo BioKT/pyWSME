@@ -2,11 +2,13 @@
 Generate the two publication figures for the pyWSME Bioinformatics Applications Note:
 
 - Figure 1 (fig1_fes_comparison.pdf):
-    Unified 3-column layout (CI2, FynSH3, Adenylate Kinase) with:
-      * Row 1: small VMD/Tachyon cartoon (extending left of the PMF y-axis) +
-               small split residue/block contact map
-      * Row 2: single-residue (L=1) 1D FES for SSA, DSA, DSAw/L, Exact 2^N
-      * Row 3: block-WSME (L=2, 2, 3) 1D FES for SSA, DSA, DSAw/L, Exact 2^N
+    3-column layout (CI2, FynSH3, Adenylate Kinase), all residue level (L=1):
+      * Row 1: VMD/Tachyon cartoon + residue contact map
+      * Row 2: 1D FES for SSA, DSA, DSAw/L, Exact 2^N (each at its own Tm)
+      * Row 3: folding pathway p_i(n), exact solver at its Tm
+
+- Supplementary Figure S1 (figS1_block_fes.pdf):
+    Same layout at block level (L=2, 2, 3); built by build_fes_figure("block")
 
 - Figure 2 (fig2_villin_tp_mechanisms.pdf; analysis copy benchmarks/output/villin_tp_mechanisms_v2.pdf):
     Villin HP35 with ONE parameter set, from the Notebook 4 DSC fit
@@ -84,8 +86,73 @@ PROTEINS = [
 ]
 
 
-def build_unified_fig1(rerender_vmd: bool = False) -> None:
-    """Build unified Figure 1 with larger PMF fonts and cartoons reaching left of y-axis."""
+def _plot_fes_panel(ax, model, pid, level, tm_lookup, label):
+    """Plot the 1D FES of all solvers at their own Tm; return legend handles."""
+    cmap = model.contact_map
+    y_tops = []
+    for method in VALID_METHODS:
+        res = model.solve(
+            method,
+            level=level,
+            temperature=tm_lookup[(pid, level, method)],
+            compute_pathway=False,
+            compute_2d=False,
+        )
+        st = METHOD_STYLES[method]
+        lw = 2.0 if method in ("dsawl", "exact") else 1.5
+        ax.plot(res.rc_fraction, res.fes_1d, label=st["label"],
+                color=st["color"], ls=st["ls"], lw=lw)
+        interior = res.fes_1d[1:]
+        finite = interior[np.isfinite(interior)]
+        if len(finite):
+            y_tops.append(float(np.percentile(finite, 96)))
+
+    ymax = max(25.0, min(max(y_tops) * 1.25, 72.0))
+    ax.set_ylim(-1.5, ymax)
+    ax.set_xlim(0.0, 1.0)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    tag = (
+        f"Residue ($N={cmap.n_res}$)"
+        if level == "residue"
+        else f"Block ($L={cmap.block_size}, N_b={cmap.n_blocks}$)"
+    )
+    ax.set_title(f"{label}  {tag}", loc="left", fontsize=12.2,
+                 fontweight="bold", pad=6)
+    return ax.get_legend_handles_labels()
+
+
+def _load_tm_lookup():
+    summary = json.loads((OUT_DIR / "benchmark_summary.json").read_text())
+    return {(r["protein"], r["level"], r["method"]): r["tm_K"] for r in summary}
+
+
+def _contact_image(cmap, level):
+    """Full symmetric log(1+contacts) map at residue or block level."""
+    if level == "residue":
+        mat = np.triu(cmap.sr_contacts, k=1)
+    else:
+        # Block diagonal holds intra-block contacts; keep it.
+        mat = np.triu(cmap.block_contacts)
+    mat = mat + np.triu(mat, k=1).T
+    return np.log1p(mat)
+
+
+FIG_SPECS = {
+    "residue": {"stem": "fig1_fes_comparison"},
+    "block": {"stem": "figS1_block_fes"},
+}
+
+
+def build_fes_figure(level: str = "residue", rerender_vmd: bool = False) -> None:
+    """Build Fig. 1 (level='residue') or its block-level twin Fig. S1 (level='block').
+
+    Columns: CI2, FynSH3, AdK. Rows: (A-C) cartoon + contact map at ``level``;
+    (D-F) 1D FES of all four solvers, each at its own Tm; (G-I) folding
+    pathway p_i(n) from the exact transfer-matrix solution at its ``level`` Tm.
+    """
+    if level not in FIG_SPECS:
+        raise ValueError(f"level must be one of {tuple(FIG_SPECS)}, got {level!r}")
     apply_publication_style()
     mpl.rcParams.update(
         {
@@ -96,39 +163,21 @@ def build_unified_fig1(rerender_vmd: bool = False) -> None:
         }
     )
 
-    summary = json.loads((OUT_DIR / "benchmark_summary.json").read_text())
-    tm_lookup = {
-        (r["protein"], r["level"], r["method"]): r["tm_K"] for r in summary
-    }
+    tm_lookup = _load_tm_lookup()
 
-    fig = plt.figure(figsize=(10.6, 9.2))
-    # Separate top GridSpec (Row 0: cartoons + contact maps) and bottom GridSpec
-    # (Rows 1-3: Residue FES, Block FES, Folding pathway) so the solver legend sits
-    # cleanly between the structures and the free-energy panels.
+    fig = plt.figure(figsize=(10.6, 7.2))
+    # Top GridSpec: cartoons + contact maps; bottom GridSpec: FES + pathway,
+    # leaving room for the solver legend in between.
     gs_top = gridspec.GridSpec(
-        1,
-        3,
-        figure=fig,
-        wspace=0.27,
-        left=0.082,
-        right=0.912,
-        top=0.938,
-        bottom=0.775,
+        1, 3, figure=fig, wspace=0.27,
+        left=0.082, right=0.912, top=0.925, bottom=0.715,
     )
     gs_bot = gridspec.GridSpec(
-        3,
-        3,
-        figure=fig,
-        height_ratios=[1.0, 1.0, 1.0],
-        hspace=0.38,
-        wspace=0.27,
-        left=0.082,
-        right=0.912,
-        top=0.688,
-        bottom=0.070,
+        2, 3, figure=fig, height_ratios=[1.0, 1.0], hspace=0.38, wspace=0.27,
+        left=0.082, right=0.912, top=0.610, bottom=0.090,
     )
 
-    row_labels = [["A", "B", "C"], ["D", "E", "F"], ["G", "H", "I"], ["J", "K", "L"]]
+    row_labels = [["A", "B", "C"], ["D", "E", "F"], ["G", "H", "I"]]
     legend_handles = None
     legend_labels = None
     im_fpath = None
@@ -144,10 +193,9 @@ def build_unified_fig1(rerender_vmd: bool = False) -> None:
         )
         cmap = model.contact_map
         n_res = cmap.n_res
-        n_blk = cmap.n_blocks
-        bsize = cmap.block_size
+        n_units = n_res if level == "residue" else cmap.n_blocks
 
-        # --- Row 0: VMD cartoon (reaching left of PMF y-axis) + split contact map ---
+        # --- Row 0: VMD cartoon (reaching left of PMF y-axis) + contact map ---
         vmd_png = VMD_DIR / f"{pid}.png"
         if rerender_vmd or not vmd_png.exists():
             VMD_DIR.mkdir(parents=True, exist_ok=True)
@@ -164,66 +212,29 @@ def build_unified_fig1(rerender_vmd: bool = False) -> None:
             1, 2, subplot_spec=gs_top[0, col], width_ratios=[1.12, 0.98], wspace=0.04
         )
         ax_img = fig.add_subplot(inner[0, 0])
-        img = imread(vmd_png)
-        ax_img.imshow(img, interpolation="antialiased")
+        ax_img.imshow(imread(vmd_png), interpolation="antialiased")
         ax_img.axis("off")
-
-        # Shift cartoon left so it extends slightly beyond the PMF y-axis
         pos_img = ax_img.get_position()
         shift_l = 0.032
         ax_img.set_position(
-            [pos_img.x0 - shift_l, pos_img.y0 - 0.005, pos_img.width + shift_l, pos_img.height + 0.01]
+            [pos_img.x0 - shift_l, pos_img.y0 - 0.005,
+             pos_img.width + shift_l, pos_img.height + 0.01]
         )
 
         ax_cm = fig.add_subplot(inner[0, 1])
-        res_mat = cmap.sr_contacts
-        b_ids = cmap.block_ids
-        blk_sym = cmap.block_contacts + cmap.block_contacts.T
-        blk_res = blk_sym[np.ix_(b_ids, b_ids)] / (
-            cmap.block_sizes[b_ids][:, None] * cmap.block_sizes[b_ids][None, :]
-        )
-        combined = np.zeros((n_res, n_res), dtype=np.float64)
-        iu, ju = np.triu_indices(n_res, k=1)
-        combined[ju, iu] = np.log1p(res_mat[iu, ju])
-        combined[iu, ju] = np.log1p(blk_res[iu, ju] * (bsize**2))
-
         ax_cm.imshow(
-            combined,
+            _contact_image(cmap, level),
             origin="lower",
             cmap="Blues",
             aspect="equal",
-            extent=[1, n_res, 1, n_res],
+            extent=[0.5, n_units + 0.5, 0.5, n_units + 0.5],
             interpolation="nearest",
         )
-        ax_cm.plot([1, n_res], [1, n_res], color="0.4", ls="--", lw=0.65)
         ax_cm.set_xticks([])
         ax_cm.set_yticks([])
         for sp in ax_cm.spines.values():
             sp.set_linewidth(0.7)
             sp.set_color("0.45")
-        ax_cm.text(
-            0.05,
-            0.94,
-            "Res",
-            transform=ax_cm.transAxes,
-            fontsize=8.8,
-            color="#154360",
-            fontweight="bold",
-            va="top",
-            bbox={"facecolor": "white", "alpha": 0.82, "edgecolor": "none", "pad": 0.8},
-        )
-        ax_cm.text(
-            0.95,
-            0.06,
-            f"Blk $L={bsize}$",
-            transform=ax_cm.transAxes,
-            fontsize=8.8,
-            color="#154360",
-            fontweight="bold",
-            ha="right",
-            va="bottom",
-            bbox={"facecolor": "white", "alpha": 0.82, "edgecolor": "none", "pad": 0.8},
-        )
 
         pos_r = ax_cm.get_position()
         col_x0 = gs_bot[0, col].get_position(fig).x0
@@ -232,76 +243,25 @@ def build_unified_fig1(rerender_vmd: bool = False) -> None:
             if pid == "AdK"
             else f"{row_labels[0][col]}  {prot['name']} ({n_res} aa, {prot['fold']})"
         )
-        fig.text(
-            col_x0,
-            pos_r.y1 + 0.014,
-            header_txt,
-            ha="left",
-            va="bottom",
-            fontsize=12.2,
-            fontweight="bold",
-        )
+        fig.text(col_x0, pos_r.y1 + 0.014, header_txt, ha="left", va="bottom",
+                 fontsize=12.2, fontweight="bold")
 
-        # --- Rows 1 & 2 (gs_bot rows 0 & 1): single-residue and block 1D FES ---
-        for row_idx, level in enumerate(("residue", "block"), start=1):
-            ax = fig.add_subplot(gs_bot[row_idx - 1, col])
-            y_tops = []
-            for method in VALID_METHODS:
-                t_m = tm_lookup[(pid, level, method)]
-                res = model.solve(
-                    method,
-                    level=level,
-                    temperature=t_m,
-                    compute_pathway=False,
-                    compute_2d=False,
-                )
-                st = METHOD_STYLES[method]
-                lw = 2.0 if method in ("dsawl", "exact") else 1.5
-                ax.plot(
-                    res.rc_fraction,
-                    res.fes_1d,
-                    label=st["label"],
-                    color=st["color"],
-                    ls=st["ls"],
-                    lw=lw,
-                )
-                interior = res.fes_1d[1:]
-                finite = interior[np.isfinite(interior)]
-                if len(finite):
-                    y_tops.append(float(np.percentile(finite, 96)))
+        # --- Row 1: 1D FES of all solvers at their own Tm ---
+        ax = fig.add_subplot(gs_bot[0, col])
+        handles = _plot_fes_panel(ax, model, pid, level, tm_lookup,
+                                  row_labels[1][col])
+        if legend_handles is None:
+            legend_handles, legend_labels = handles
+        ax.set_xticklabels([])
+        if col == 0:
+            ax.set_ylabel(r"Free energy (kJ mol$^{-1}$)")
 
-            if legend_handles is None:
-                legend_handles, legend_labels = ax.get_legend_handles_labels()
-
-            ymax = max(25.0, min(max(y_tops) * 1.25, 72.0))
-            ax.set_ylim(-1.5, ymax)
-            ax.set_xlim(0.0, 1.0)
-            ax.spines["top"].set_visible(False)
-            ax.spines["right"].set_visible(False)
-
-            tag = (
-                f"Residue ($N={n_res}$)"
-                if level == "residue"
-                else f"Block ($L={bsize}, N_b={n_blk}$)"
-            )
-            ax.set_title(
-                f"{row_labels[row_idx][col]}  {tag}",
-                loc="left",
-                fontsize=12.2,
-                fontweight="bold",
-                pad=6,
-            )
-            ax.set_xticklabels([])
-            if col == 0:
-                ax.set_ylabel(r"Free energy (kJ mol$^{-1}$)")
-
-        # --- Row 3 (gs_bot row 2): Residue folding probability map F_path = p_i(n) ---
-        ax_fp = fig.add_subplot(gs_bot[2, col])
-        t_m_blk = tm_lookup[(pid, "block", "dsawl")]
+        # --- Row 2: folding pathway p_i(n), exact solver at its Tm ---
+        ax_fp = fig.add_subplot(gs_bot[1, col])
         res_fp = model.solve(
-            "dsawl",
-            level="block",
-            temperature=t_m_blk,
+            "exact",
+            level=level,
+            temperature=tm_lookup[(pid, level, "exact")],
             compute_pathway=True,
             compute_2d=False,
         )
@@ -321,15 +281,12 @@ def build_unified_fig1(rerender_vmd: bool = False) -> None:
         if col == 0:
             ax_fp.set_ylabel("Residue index")
         ax_fp.set_title(
-            f"{row_labels[3][col]}  " + r"Folding pathway $p_i(n)$",
-            loc="left",
-            fontsize=12.2,
-            fontweight="bold",
-            pad=6,
+            f"{row_labels[2][col]}  " + r"Folding pathway $p_i(n)$",
+            loc="left", fontsize=12.2, fontweight="bold", pad=6,
         )
         ax_fpath_last = ax_fp
 
-    # Shared colorbar alongside Row 3 (F_path)
+    # Shared colorbar alongside the pathway row
     pos_fp = ax_fpath_last.get_position()
     cax_fp = fig.add_axes([pos_fp.x1 + 0.012, pos_fp.y0, 0.014, pos_fp.height])
     cb_fp = fig.colorbar(im_fpath, cax=cax_fp)
@@ -337,22 +294,16 @@ def build_unified_fig1(rerender_vmd: bool = False) -> None:
     cb_fp.ax.tick_params(labelsize=11.0)
     cb_fp.ax.set_title(r"$p_i(n)$", fontsize=11.8, pad=6)
 
-    # Solver legend placed below cartoons/contact maps and above FES panels
-    fig.legend(
-        legend_handles,
-        legend_labels,
-        loc="center",
-        bbox_to_anchor=(0.50, 0.738),
-        ncol=4,
-        frameon=False,
-        fontsize=12.2,
-    )
+    fig.legend(legend_handles, legend_labels, loc="center",
+               bbox_to_anchor=(0.50, 0.668), ncol=4, frameon=False,
+               fontsize=12.2)
 
+    stem = FIG_SPECS[level]["stem"]
     for dest in (OUT_DIR, MANUSCRIPT_FIG_DIR):
-        fig.savefig(dest / "fig1_fes_comparison.pdf")
-        fig.savefig(dest / "fig1_fes_comparison.png", dpi=300)
+        fig.savefig(dest / f"{stem}.pdf")
+        fig.savefig(dest / f"{stem}.png", dpi=300)
     plt.close(fig)
-    print("Saved unified fig1_fes_comparison.pdf/.png")
+    print(f"Saved {stem}.pdf/.png")
 
 
 def _bootstrap_tp_stats(tp_times, mech_counts, n_boot=2000, seed=0):
@@ -745,5 +696,5 @@ def build_villin_tp_fig2(
 
 
 if __name__ == "__main__":
-    build_unified_fig1()
-    build_villin_tp_fig2(q_unfolded=0.09, q_folded=0.89, n_paths=1000, seed=42)
+    build_fes_figure("residue")
+    build_fes_figure("block")
