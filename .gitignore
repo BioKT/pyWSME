@@ -11,3 +11,6 @@ manuscript/
 benchmarks/output/
 _build/
 uv.lock
+
+# Downloaded PDB files for benchmarks (re-fetched from RCSB on demand)
+benchmarks/data/
