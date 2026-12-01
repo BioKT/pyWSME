@@ -870,7 +870,7 @@ def make_scaling_figure(csv_path: Path, copy_to_manuscript: bool = True,
     rows = _read_scaling_csv(csv_path)
     ink, muted, grid = "#191919", "#666666", "#e3e3e3"
     if panels == "A":
-        fig, ax_a = plt.subplots(1, 1, figsize=(3.3, 2.45))
+        fig, ax_a = plt.subplots(1, 1, figsize=(3.3, 2.15))
         ax_b = None
     else:
         fig, (ax_a, ax_b) = plt.subplots(2, 1, figsize=(3.3, 4.7))
