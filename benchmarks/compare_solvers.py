@@ -371,7 +371,8 @@ def make_fig2_adk_and_scaling(all_results: dict, summary: list) -> None:
 # ---------------------------------------------------------------------------
 
 PDB_DIR = ROOT / "benchmarks" / "data" / "pdb"
-SCALING_TAG = "nag21_scaling_v1"
+PDB_COMPLETED_DIR = ROOT / "benchmarks" / "data" / "pdb_completed"
+SCALING_TAG = "nag21_scaling_v2"
 RCSB_URL = "https://files.rcsb.org/download/{}.pdb"
 # STRIDE binary shipped with VMD; override with --stride-bin or $PYWSME_STRIDE.
 DEFAULT_STRIDE = os.environ.get(
@@ -418,22 +419,23 @@ NAG21_TABLE1 = [
          chain="A", res_range=None,
          resolution="exact match (chain A, 1-306)"),
     dict(name="Aldolase", pdb="1B57", n=358, L=5, nb=81, micro=3445271, eps=74.5,
-         chain="A", res_range=None,
-         resolution="Table N = SEQRES length; deposited chain lacks 183-194 "
-                    "(12 res), so the authors used a completed model"),
+         chain="A", res_range=None, complete_missing=True,
+         resolution="missing loop 183-194 (12 res) rebuilt with PDBFixer "
+                    "(N=358 matches; N_b=82 vs 81 from rebuilt loop SS)"),
     dict(name="RpiB", pdb="2VVP", n=158, L=2, nb=72, micro=2115757, eps=81.0,
          chain="E", res_range=None,
          resolution="exact match with chain E (3-160); chains A-D do not match"),
     dict(name="Acs", pdb="2P20", n=652, L=6, nb=139, micro=30451149, eps=70.0,
-         chain="A", res_range=None,
-         resolution="Table N = SEQRES length; chain A lacks 1-4, 626-627, "
-                    "648-652 (11 res); completing them as coil gives N_b=139"),
+         chain="A", res_range=None, complete_missing=True,
+         resolution="missing 1-4, 626-627, 648-652 (11 res) rebuilt with PDBFixer "
+                    "(N=652, N_b=139 match; M within 0.03%)"),
     dict(name="Actin", pdb="6C1D", n=375, L=3, nb=127, micro=20977574, eps=77.0,
          chain="A", res_range=None,
          resolution="exact match (chain A, 1-375)"),
     dict(name="RecO", pdb="1U5K", n=244, L=3, nb=81, micro=3397796, eps=78.0,
-         chain="A", res_range=None,
-         resolution="Table N = SEQRES length; chain A lacks M1 and N66"),
+         chain="A", res_range=None, complete_missing=True,
+         resolution="missing M1 and N66 rebuilt with PDBFixer "
+                    "(N=244, N_b=81 match; M within 0.02%)"),
 ]
 
 SCALING_SOLVERS = [
@@ -475,9 +477,25 @@ def stride_secondary_structure(pdb_path, chain, res_numbers, stride_bin):
     return mask, codes, padded
 
 
+def complete_pdb_with_pdbfixer(
+    pdb_path: Path, chain: str, dest: Path = PDB_COMPLETED_DIR
+) -> Path:
+    """Rebuild missing residues/atoms on ``chain`` via ``pywsme.complete_structure``, cached on disk."""
+    from pywsme import complete_structure
+
+    out_path = dest / f"{pdb_path.stem}_{chain}_pdbfixer.pdb"
+    if out_path.exists() and out_path.stat().st_size > 0:
+        return out_path
+    return complete_structure(
+        pdb_path, chain=chain, output_path=out_path, include_terminals=True
+    )
+
+
 def build_nag21_model(entry: dict, ss: str = "stride", stride_bin: str = DEFAULT_STRIDE):
     """WSMEModel for a Table-1 entry at the paper's conditions."""
     path = fetch_pdb(entry["pdb"])
+    if entry.get("complete_missing", False):
+        path = complete_pdb_with_pdbfixer(path, entry["chain"])
     params = WSMEParameters(
         vdw_energy=-entry["eps"] / 1000.0, temperature=310.0, ionic_strength=0.1
     )

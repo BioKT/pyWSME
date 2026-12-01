@@ -616,3 +616,40 @@ def test_dividing_rc_options():
     for bad in ("mid", 1.5, True):
         with pytest.raises(ValueError):
             res.analyze(dividing_rc=bad)
+
+
+def test_complete_structure_and_from_pdb(tmp_path):
+    """complete_structure rebuilds a deleted internal residue and integrates with from_pdb."""
+    pytest.importorskip("pdbfixer")
+    from pywsme import complete_structure
+
+    # Build a synthetic PDB with SEQRES and one missing internal residue (res 40)
+    ci2_lines = (DATA_DIR / "CI2.pdb").read_text().splitlines()
+    # Extract chain-I residue 3-letter names in order for SEQRES
+    seen = {}
+    for line in ci2_lines:
+        if line.startswith("ATOM"):
+            rnum = int(line[22:26])
+            if rnum not in seen:
+                seen[rnum] = line[17:20].strip()
+    ordered = [seen[k] for k in sorted(seen)]
+    seqres_lines = []
+    for idx in range(0, len(ordered), 13):
+        chunk = " ".join(ordered[idx : idx + 13])
+        seqres_lines.append(f"SEQRES {idx // 13 + 1:3d} I {len(ordered):4d}  {chunk}")
+    atom_lines = [
+        line for line in ci2_lines
+        if not (line.startswith("ATOM") and int(line[22:26]) == 40)
+    ]
+    gapped_pdb = tmp_path / "ci2_gap.pdb"
+    gapped_pdb.write_text("\n".join(seqres_lines + atom_lines) + "\n")
+
+    # Without completion, residue 40 is absent (64 residues)
+    s_gap = WSMEModel.from_pdb(gapped_pdb, chain="I", block_size=2)
+    assert s_gap.structure.n_res == 64
+
+    # complete_structure restores all 65 residues
+    fixed = complete_structure(gapped_pdb, chain="I", output_path=tmp_path / "ci2_fixed.pdb")
+    assert fixed.exists()
+    m_fixed = WSMEModel.from_pdb(gapped_pdb, chain="I", block_size=2, complete_missing=True)
+    assert m_fixed.structure.n_res == 65

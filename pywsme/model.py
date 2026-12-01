@@ -603,17 +603,39 @@ class WSMEModel:
         elec_cutoff: float = 1000.0,
         block_size: int | str = 1,
         params: Optional[WSMEParameters] = None,
+        complete_missing: bool = False,
+        include_terminals: bool = False,
     ) -> "WSMEModel":
-        """Build a ``WSMEModel`` directly from a PDB or mmCIF file."""
+        """Build a ``WSMEModel`` directly from a PDB or mmCIF file.
+
+        Set ``complete_missing=True`` to rebuild missing heavy atoms and
+        internal missing residues with PDBFixer before contact-map and
+        secondary-structure assignment (requires ``pip install "pywsme[prep]"``).
+        """
+        from .structure import complete_structure
+
         p = WSMEParameters() if params is None else params
-        structure = parse_structure(path, chain=chain, res_range=res_range, pH=pH)
-        ss_mask, ss_codes = compute_secondary_structure(
-            path,
-            stride_path=stride_path,
-            n_res_expected=structure.n_res,
-            structure=structure,
-            chain=chain,
-        )
+        tmp_path: Optional[Path] = None
+        use_path: str | Path = path
+        if complete_missing:
+            tmp_path = complete_structure(
+                path, chain=chain, include_terminals=include_terminals
+            )
+            use_path = tmp_path
+        try:
+            structure = parse_structure(
+                use_path, chain=chain, res_range=res_range, pH=pH
+            )
+            ss_mask, ss_codes = compute_secondary_structure(
+                use_path,
+                stride_path=stride_path,
+                n_res_expected=structure.n_res,
+                structure=structure,
+                chain=chain,
+            )
+        finally:
+            if tmp_path is not None and tmp_path.exists():
+                tmp_path.unlink()
         cmap = compute_contact_map(
             structure,
             ss_mask,

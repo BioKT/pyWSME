@@ -488,6 +488,86 @@ def parse_structure(
     return parse_pdb(p, chain=chain, res_range=res_range, pH=pH)
 
 
+def complete_structure(
+    path: str | Path,
+    *,
+    chain: Optional[str] = None,
+    output_path: Optional[str | Path] = None,
+    include_terminals: bool = False,
+) -> Path:
+    """Rebuild missing heavy atoms and missing residues with PDBFixer.
+
+    Requires the optional ``prep`` dependencies (``pdbfixer`` and ``openmm``):
+    ``pip install "pywsme[prep]"``.
+
+    Parameters
+    ----------
+    path : str or Path
+        Input PDB or mmCIF structure file.
+    chain : str, optional
+        Chain identifier to retain. If ``None``, keeps the first chain.
+    output_path : str or Path, optional
+        Destination PDB file. If ``None``, writes to a temporary file that
+        the caller is responsible for removing.
+    include_terminals : bool, default=False
+        If ``False`` (default), rebuild only internal missing loops/residues
+        and missing heavy atoms, leaving unresolved N/C-terminal ``SEQRES``
+        overhangs untouched. If ``True``, rebuild all missing ``SEQRES``
+        residues including terminal tails.
+
+    Returns
+    -------
+    Path
+        Path to the completed PDB file.
+    """
+    try:
+        from openmm.app import PDBFile
+        from pdbfixer import PDBFixer
+    except ImportError as exc:
+        raise ImportError(
+            "Structure completion requires pdbfixer and openmm. "
+            'Install them with: pip install "pywsme[prep]"'
+        ) from exc
+
+    import tempfile
+
+    src = Path(path)
+    fixer = PDBFixer(filename=str(src))
+    fixer.removeHeterogens(keepWater=False)
+    chains = list(fixer.topology.chains())
+    if chains:
+        target_chain = chains[0].id if chain is None else chain
+        to_remove = [c.id for c in chains if c.id != target_chain]
+        if to_remove:
+            fixer.removeChains(chainIds=to_remove)
+    fixer.findMissingResidues()
+    if not include_terminals:
+        chains_after = list(fixer.topology.chains())
+        chain_lens = {i: sum(1 for _ in c.residues()) for i, c in enumerate(chains_after)}
+        fixer.missingResidues = {
+            key: val
+            for key, val in fixer.missingResidues.items()
+            if 0 < key[1] < chain_lens.get(key[0], 0)
+        }
+    fixer.findNonstandardResidues()
+    fixer.replaceNonstandardResidues()
+    fixer.findMissingAtoms()
+    fixer.addMissingAtoms()
+
+    if output_path is None:
+        fd, tmp = tempfile.mkstemp(prefix=f"{src.stem}_completed_", suffix=".pdb")
+        import os
+
+        os.close(fd)
+        dest = Path(tmp)
+    else:
+        dest = Path(output_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+    with open(dest, "w") as fh:
+        PDBFile.writeFile(fixer.topology, fixer.positions, fh, keepIds=True)
+    return dest
+
+
 def parse_stride(stride_path: str | Path) -> Tuple[np.ndarray, np.ndarray]:
     """Parse a STRIDE output file (``ASG`` records) as in WSMEmodel."""
     ss_mask = []
