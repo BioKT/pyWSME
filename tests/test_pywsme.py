@@ -221,6 +221,22 @@ def test_ci2_all_solvers_and_calibration():
     assert np.isclose(met_cal.p_folded, 0.5, atol=0.02)
 
 
+def test_ci2_dsawl_microstate_count_matches_naganathan2021():
+    """Residue-level SSA+DSA+DSAw/L count for CI2 equals Naganathan et al.
+    (2021) J. Mol. Biol. 433:167325, Table 1 (1,372,804, unfolded state
+    excluded). Guards the exact integer island-interaction test: a float
+    prefix sum of |emap| added 236 spurious DSAw/L states here.
+    """
+    model = WSMEModel.from_pdb(
+        DATA_DIR / "CI2.pdb",
+        stride_path=DATA_DIR / "CI2_stride.txt",
+        block_size=1,
+    )
+    res = model.solve("dsawl", level="residue", temperature=310.0)
+    st = res.approximation_stats
+    assert st["n_states_total"] - st["n_states_unfolded"] == 1_372_804
+
+
 def test_fynsh3_and_adenylate_kinase():
     """Verify FynSH3 (1NYF) and Adenylate Kinase (4AKE, 214 aa) solve cleanly."""
     m_sh3 = WSMEModel.from_pdb(DATA_DIR / "1NYF.pdb", block_size=2)

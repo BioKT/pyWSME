@@ -542,6 +542,22 @@ def _build_prefix_2d(mat: np.ndarray) -> np.ndarray:
     return p
 
 
+def _build_interaction_prefix(cmap: np.ndarray, emap: np.ndarray) -> np.ndarray:
+    """Integer 2D prefix sum of the "units interact" indicator.
+
+    Two native islands interact (DSAw/L loop closure allowed) when any unit
+    pair between them has a vdW contact or a nonzero electrostatic term.
+    Counting the indicator in int64 makes the test exact; a floating-point
+    prefix sum of ``|emap|`` leaves ~1e-14 round-off that turns
+    non-interacting island pairs into spurious DSAw/L states.
+    """
+    ind = ((np.asarray(cmap) != 0) | (np.asarray(emap) != 0)).astype(np.int64)
+    n = ind.shape[0]
+    p = np.zeros((n + 1, n + 1), dtype=np.int64)
+    p[1:, 1:] = np.cumsum(np.cumsum(ind, axis=0), axis=1)
+    return p
+
+
 def _rect_sum(
     prefix: np.ndarray,
     r0: np.ndarray | int,
@@ -878,8 +894,7 @@ class WSMEModel:
         emap = self._screened_elec_matrix(T, level=level)
 
         pref_e = _build_prefix_2d(eps)
-        pref_c = _build_prefix_2d(cmap)
-        pref_el = _build_prefix_2d(np.abs(emap))
+        pref_int = _build_interaction_prefix(cmap, emap)
         pref_s = np.concatenate(([0.0], np.cumsum(log_z_unit)))
         pref_res = np.concatenate(([0], np.cumsum(unit_res_counts)))
         log_zvalc = p.loop_entropy_log_weight()
@@ -1018,19 +1033,12 @@ class WSMEModel:
 
                     # Check DSAw/L states in this chunk
                     if include_dsawl:
-                        inter_c = (
-                            pref_c[e1 + 1, e2 + 1]
-                            - pref_c[i1, e2 + 1]
-                            - pref_c[e1 + 1, j1]
-                            + pref_c[i1, j1]
-                        )
-                        inter_el = (
-                            pref_el[e1 + 1, e2 + 1]
-                            - pref_el[i1, e2 + 1]
-                            - pref_el[e1 + 1, j1]
-                            + pref_el[i1, j1]
-                        )
-                        has_inter = (inter_c != 0.0) | (inter_el != 0.0)
+                        has_inter = (
+                            pref_int[e1 + 1, e2 + 1]
+                            - pref_int[i1, e2 + 1]
+                            - pref_int[e1 + 1, j1]
+                            + pref_int[i1, j1]
+                        ) > 0
                     else:
                         has_inter = None
 
