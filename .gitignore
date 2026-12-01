@@ -11,3 +11,6 @@ manuscript/
 benchmarks/output/
 _build/
 uv.lock
+
+# Literature wikis (full text of papers): never commit
+docs/wiki/
