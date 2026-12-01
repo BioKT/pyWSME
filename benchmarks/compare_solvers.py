@@ -850,7 +850,8 @@ PANEL_B_SOLVERS = [
 ]
 
 
-def make_scaling_figure(csv_path: Path, copy_to_manuscript: bool = True) -> None:
+def make_scaling_figure(csv_path: Path, copy_to_manuscript: bool = True,
+                        panels: str = "AB") -> None:
     """Single-column figure.
 
     (A) wall time vs number of enumerated microstates for the truncated
@@ -858,6 +859,7 @@ def make_scaling_figure(csv_path: Path, copy_to_manuscript: bool = True) -> None
     block DSAw/L power-law fit. (B) wall time vs protein length N for block
     DSAw/L, residue DSAw/L and residue exact (2^N), each with its power-law
     fit. Block DSA and block exact are in the CSV (and block DSA in A).
+    panels="A" draws panel A alone, unlabelled, saved with suffix "_A".
     """
     from matplotlib.lines import Line2D
     from matplotlib.ticker import FixedLocator, NullFormatter, NullLocator
@@ -867,7 +869,11 @@ def make_scaling_figure(csv_path: Path, copy_to_manuscript: bool = True) -> None
                          "ytick.labelsize": 6.5, "legend.fontsize": 6})
     rows = _read_scaling_csv(csv_path)
     ink, muted, grid = "#191919", "#666666", "#e3e3e3"
-    fig, (ax_a, ax_b) = plt.subplots(2, 1, figsize=(3.3, 4.7))
+    if panels == "A":
+        fig, ax_a = plt.subplots(1, 1, figsize=(3.3, 2.45))
+        ax_b = None
+    else:
+        fig, (ax_a, ax_b) = plt.subplots(2, 1, figsize=(3.3, 4.7))
 
     def _sel(key):
         return [r for r in rows if (r["level"], r["method"]) == key]
@@ -909,7 +915,7 @@ def make_scaling_figure(csv_path: Path, copy_to_manuscript: bool = True) -> None
 
     # ---- Panel B ----------------------------------------------------------
     label_pos = {}
-    for key, col in PANEL_B_SOLVERS:
+    for key, col in (PANEL_B_SOLVERS if ax_b is not None else []):
         sub = _sel(key)
         x = [r["n_res"] for r in sub]
         y = [r["t_median_s"] for r in sub]
@@ -918,48 +924,53 @@ def make_scaling_figure(csv_path: Path, copy_to_manuscript: bool = True) -> None
         b, se, xs, ys = _fit(x, y)
         ax_b.plot(xs, ys, color=col, lw=0.9, ls="--", zorder=2)
         label_pos[key] = (xs[-1], ys[-1], b, se)
-    for key, col in PANEL_B_SOLVERS:
+    for key, col in (PANEL_B_SOLVERS if ax_b is not None else []):
         x_end, y_end, b, se = label_pos[key]
         name = SOLVER_MARKERS[key][1].replace(" ($2^{N}$)", "")
         ax_b.annotate(f"{name}\n$\\beta={b:.2f}\\pm{se:.2f}$", (x_end, y_end),
                       xytext=(4, 0), textcoords="offset points", fontsize=5.8,
                       color=ink, va="center", ha="left")
-    ax_b.set_xlabel("Protein length, $N$ (residues)")
-    b_handles = [Line2D([], [], ls="", marker=SOLVER_MARKERS[k][0], ms=4.5, mfc=c,
-                        mec="white", label=SOLVER_MARKERS[k][1])
-                 for k, c in PANEL_B_SOLVERS]
-    ax_b.legend(handles=b_handles, loc="upper left", frameon=False,
-                handletextpad=0.1, borderaxespad=0.2, labelspacing=0.25)
+    if ax_b is not None:
+        ax_b.set_xlabel("Protein length, $N$ (residues)")
+        b_handles = [Line2D([], [], ls="", marker=SOLVER_MARKERS[k][0], ms=4.5,
+                            mfc=c, mec="white", label=SOLVER_MARKERS[k][1])
+                     for k, c in PANEL_B_SOLVERS]
+        ax_b.legend(handles=b_handles, loc="upper left", frameon=False,
+                    handletextpad=0.1, borderaxespad=0.2, labelspacing=0.25)
 
-    for ax, lab in ((ax_a, "A"), (ax_b, "B")):
+    axes_labels = [(ax_a, "A"), (ax_b, "B")] if ax_b is not None else [(ax_a, "")]
+    for ax, lab in axes_labels:
         ax.set_xscale("log")
         ax.set_yscale("log")
         ax.set_ylabel("Wall time (s)")
         ax.grid(True, which="major", color=grid, lw=0.4, zorder=0)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
-        ax.text(-0.17, 1.0, lab, transform=ax.transAxes, fontsize=9,
-                fontweight="bold", va="bottom")
+        if lab:
+            ax.text(-0.17, 1.0, lab, transform=ax.transAxes, fontsize=9,
+                    fontweight="bold", va="bottom")
         ax.axhline(60.0, color="#9c9c9c", lw=0.6, ls=":", zorder=1)
         ax.text(0.01, 60.0 / 1.2, "1 min", transform=ax.get_yaxis_transform(),
                 ha="left", va="top", fontsize=5.8, color=muted)
-    # explicit N ticks (set after set_xscale, which resets locators)
-    ax_b.set_xlim(45, 1500)
-    ax_b.xaxis.set_major_locator(FixedLocator([50, 100, 200, 400, 650]))
-    ax_b.xaxis.set_minor_locator(NullLocator())
-    ax_b.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:g}"))
-    ax_b.xaxis.set_minor_formatter(NullFormatter())
+    if ax_b is not None:
+        # explicit N ticks (set after set_xscale, which resets locators)
+        ax_b.set_xlim(45, 1500)
+        ax_b.xaxis.set_major_locator(FixedLocator([50, 100, 200, 400, 650]))
+        ax_b.xaxis.set_minor_locator(NullLocator())
+        ax_b.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:g}"))
+        ax_b.xaxis.set_minor_formatter(NullFormatter())
 
     fig.tight_layout(h_pad=1.0)
-    fig.savefig(OUT_DIR / f"{SCALING_TAG}.pdf")
-    fig.savefig(OUT_DIR / f"{SCALING_TAG}.png", dpi=300)
+    stem = SCALING_TAG if panels == "AB" else f"{SCALING_TAG}_{panels}"
+    fig.savefig(OUT_DIR / f"{stem}.pdf")
+    fig.savefig(OUT_DIR / f"{stem}.png", dpi=300)
     plt.close(fig)
     if copy_to_manuscript:
         import shutil
 
         MANUSCRIPT_FIG_DIR.mkdir(parents=True, exist_ok=True)
         for ext in ("pdf", "png"):
-            shutil.copyfile(OUT_DIR / f"{SCALING_TAG}.{ext}",
+            shutil.copyfile(OUT_DIR / f"{stem}.{ext}",
                             MANUSCRIPT_FIG_DIR / f"fig2_scaling.{ext}")
 
 
@@ -982,6 +993,8 @@ def _parse_args():
                          "per-block loop entropy")
     ap.add_argument("--only", nargs="*", default=None,
                     help="restrict --scaling to these Table-1 protein names")
+    ap.add_argument("--scaling-panels", choices=("AB", "A"), default="AB",
+                    help="scaling figure layout: both panels, or panel A only")
     ap.add_argument("--no-manuscript-copy", action="store_true",
                     help="do not copy the scaling figure into manuscript/figures")
     return ap.parse_args()
@@ -997,7 +1010,8 @@ if __name__ == "__main__":
         stability_diagnostic(ss=args.ss, stride_bin=args.stride_bin)
     elif args.scaling_plot:
         make_scaling_figure(OUT_DIR / f"{SCALING_TAG}.csv",
-                            copy_to_manuscript=not args.no_manuscript_copy)
+                            copy_to_manuscript=not args.no_manuscript_copy,
+                            panels=args.scaling_panels)
     else:
         run_benchmarks()
 
