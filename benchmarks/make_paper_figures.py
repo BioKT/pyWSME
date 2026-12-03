@@ -827,23 +827,7 @@ def build_pfacbp_dsc_figure():
         lw=1.8,
         label=rf"Exact $2^N$ ($\Delta G^\ddagger={f_ex['met_tm'].barrier_kt:.2f}\,RT$)",
     )
-    # Mark intermediate region around n/N_b ~ 0.65
-    rc_wl = f_wl["res_tm"].rc_fraction
     fes_wl = f_wl["res_tm"].fes_1d
-    int_mask = (rc_wl >= 0.55) & (rc_wl <= 0.78)
-    idx_int = np.where(int_mask)[0][int(np.argmin(fes_wl[int_mask]))]
-    x_int, y_int = float(rc_wl[idx_int]), float(fes_wl[idx_int])
-    ax_b.annotate(
-        "I",
-        xy=(x_int, y_int + 0.6),
-        xytext=(x_int, y_int + 5.0),
-        ha="center",
-        va="bottom",
-        fontsize=9.8,
-        fontweight="bold",
-        color="0.25",
-        arrowprops=dict(arrowstyle="->", color="0.35", lw=1.0, shrinkA=0, shrinkB=2),
-    )
     ax_b.set_xlim(0.0, 1.0)
     ax_b.set_ylim(-1.0, max(20.0, float(np.nanmax(fes_wl[1:])) * 1.12))
     ax_b.set_xlabel(r"Fraction of native blocks ($n / N_b$)")
@@ -873,7 +857,6 @@ def build_pfacbp_dsc_figure():
         vmax=1.0,
         interpolation="nearest",
     )
-    ax_c.axvline(x_int, color="white", ls=":", lw=1.1, alpha=0.85)
     ax_c.set_xlim(0.0, 1.0)
     ax_c.set_ylim(0.5, n_res + 0.5)
     ax_c.set_xlabel(r"Fraction of native blocks ($n / N_b$)")
