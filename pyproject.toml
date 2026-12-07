@@ -39,8 +39,9 @@ classifiers = [
 
 [project.optional-dependencies]
 dssp = ["mdtraj>=1.9"]
-test = ["pytest>=7.0", "mdtraj>=1.9"]
-all = ["mdtraj>=1.9", "pandas>=2.0", "pytest>=7.0"]
+prep = ["pdbfixer>=1.9"]
+test = ["pytest>=7.0", "mdtraj>=1.9", "pdbfixer>=1.9"]
+all = ["mdtraj>=1.9", "pdbfixer>=1.9", "pandas>=2.0", "pytest>=7.0"]
 
 [project.scripts]
 pywsme = "pywsme.cli:main"

@@ -30,7 +30,12 @@ Every solver runs at both **single-residue (non-block, `level="residue"`)** and 
 ## Installation
 
 ```bash
-pip install -e ".[dssp,test]"
+# Core package (numpy, scipy, matplotlib)
+pip install -e .
+
+# With optional DSSP secondary-structure assignment (mdtraj),
+# missing-residue completion (pdbfixer / openmm), and test suite:
+pip install -e ".[dssp,prep,test]"
 ```
 
 ## Quick Start
@@ -55,7 +60,7 @@ Executed Jupyter notebooks with inline figures are available in [`examples/`](ex
 
 1. [`01_quickstart_ci2.ipynb`](examples/01_quickstart_ci2.ipynb) — End-to-end walkthrough on CI2: contact map, 1D/2D free-energy landscapes, folding pathway $p_i(n)$, thermal denaturation & heat capacity $C_p(T)$, and calibration.
 2. [`02_comparing_wsme_solvers.ipynb`](examples/02_comparing_wsme_solvers.ipynb) — Comparative analysis of all 8 solver configurations (`residue` vs `block` $\times$ `SSA`, `DSA`, `DSAw/L`, `Exact 2^N`) across CI2, FynSH3, and Adenylate Kinase.
-3. [`03_multidomain_and_kinetics.ipynb`](examples/03_multidomain_and_kinetics.ipynb) — Transition-path kinetics and folding mechanisms on Villin HP35 (`2F4K`, 35 aa, single-residue): 2D FES, temperature tilting, and Gillespie KMC transition-path analysis with paths defined on the fraction of native contacts ($Q_U=0.09$, $Q_F=0.89$; Henry *et al.* 2013). The paper (Fig. 2) uses the HP35 N68H crystal structure (`1YRF`) at block level with DSC-fitted energetics instead.
+3. [`03_multidomain_and_kinetics.ipynb`](examples/03_multidomain_and_kinetics.ipynb) — Transition-path kinetics and folding mechanisms on Villin HP35 (`2F4K`, 35 aa, single-residue): 2D FES, temperature tilting, and Gillespie KMC transition-path analysis with paths defined on the fraction of native contacts ($Q_U=0.09$, $Q_F=0.89$; Henry *et al.* 2013).
 4. [`04_fitting_dsc_heat_capacity.ipynb`](examples/04_fitting_dsc_heat_capacity.ipynb) — Fitting experimental differential scanning calorimetry ($C_p(T)$) profiles directly from the partition function with one protocol (`pywsme.fit_dsc_cp`: block $L=2$, `dsawl` and `exact`, spline $C_p$, two-line baseline, 6 fitted parameters) plus residue folding pathways $p_i(n)$: Villin HP35 (HP35 N68H crystal structure (`1YRF`), used as structural template; pH 5.0, so His68 is charged; Henry *et al.* 2013; $R^2=0.999$) and pfACBP (`pfACBP16mod1`, Dani *et al.* 2023 `A16.dat`; $R^2=0.999$, $\chi^2_r=0.08$ against the measured errors).
 
 ## References & Citing

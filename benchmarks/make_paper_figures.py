@@ -38,6 +38,7 @@ from pywsme import (
     WSMEModel,
     apply_publication_style,
     detect_ss_elements,
+    fit_dsc_cp,
 )
 from pywsme.plotting import FOLDING_CMAP
 
@@ -695,6 +696,197 @@ def build_villin_tp_fig2(
     print("Saved fig2_villin_tp_mechanisms.pdf/.png and villin_tp_mechanisms_v2.pdf/.png")
 
 
+def build_pfacbp_dsc_figure():
+    """Build Supplementary Figure S2: pfACBP DSC fit, 1D FES, and pathway (1x3)."""
+    apply_publication_style()
+    mpl.rcParams.update({
+        "font.size": 10.0,
+        "axes.labelsize": 10.5,
+        "xtick.labelsize": 9.5,
+        "ytick.labelsize": 9.5,
+    })
+
+    dsc_path = ROOT / "examples" / "data" / "pfACBP_A16_dsc.dat"
+    pdb_path = DATA_DIR / "pfACBP16mod1.pdb"
+    dat = np.loadtxt(dsc_path)
+    T_exp, cp_exp, cp_err = dat[:, 0], dat[:, 1], dat[:, 2]
+
+    fits = {}
+    summary = {}
+    for meth in ("dsawl", "exact"):
+        model = WSMEModel.from_pdb(str(pdb_path), chain="A", block_size=2)
+        f = fit_dsc_cp(
+            model,
+            T_exp,
+            cp_exp,
+            cp_err,
+            method=meth,
+            level="block",
+            baseline_mode="two_line",
+            compute_pathway=True,
+        )
+        fits[meth] = f
+        summary[meth] = {
+            "vdw_J_mol": round(float(f["vdw_J_mol"]), 2),
+            "ds_J_mol_K": round(float(f["ds_J_mol_K"]), 2),
+            "T_peak": float(f["T_peak"]),
+            "r2": round(float(f["r2"]), 4),
+            "chi2_red": round(float(f["chi2_red"]), 3),
+            "barrier_kt": round(float(f["met_tm"].barrier_kt), 2),
+            "n_points": int(f["n_points"]),
+            "n_params": int(f["n_params"]),
+            "n_res": int(model.contact_map.n_res),
+            "n_blocks": int(model.contact_map.n_blocks),
+        }
+        s = summary[meth]
+        print(
+            f"pfACBP [block L=2 | {meth:5s}]: vdw = {s['vdw_J_mol']:.2f} J/mol, "
+            f"dS = {s['ds_J_mol_K']:.2f} J/(mol K), R^2 = {s['r2']:.4f}, "
+            f"chi^2_r = {s['chi2_red']:.3f}, barrier = {s['barrier_kt']:.2f} RT"
+        )
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    MANUSCRIPT_FIG_DIR.mkdir(parents=True, exist_ok=True)
+    (OUT_DIR / "pfacbp_dsc_fits.json").write_text(json.dumps(summary, indent=2))
+
+    f_wl = fits["dsawl"]
+    f_ex = fits["exact"]
+    c_wl = METHOD_STYLES["dsawl"]["color"]
+    c_ex = METHOD_STYLES["exact"]["color"]
+
+    fig = plt.figure(figsize=(11.2, 3.35))
+    gs = gridspec.GridSpec(
+        1, 3, left=0.068, right=0.918, top=0.87, bottom=0.175,
+        wspace=0.28, width_ratios=[1.0, 1.0, 1.05],
+    )
+
+    # --- (A) Experimental DSC and WSME fits ---
+    ax_a = fig.add_subplot(gs[0, 0])
+    ax_a.errorbar(
+        T_exp,
+        cp_exp,
+        yerr=cp_err,
+        fmt="o",
+        color="0.22",
+        mfc="white",
+        mec="0.22",
+        mew=0.9,
+        ms=3.6,
+        elinewidth=0.8,
+        capsize=1.5,
+        zorder=3,
+        label="Experiment",
+    )
+    ax_a.plot(
+        f_wl["T_grid"],
+        f_wl["cp_grid"],
+        color=c_wl,
+        lw=2.0,
+        zorder=4,
+        label=rf"DSAw/L ($R^2={f_wl['r2']:.3f}$)",
+    )
+    ax_a.plot(
+        f_ex["T_grid"],
+        f_ex["cp_grid"],
+        color=c_ex,
+        ls="--",
+        lw=1.7,
+        zorder=5,
+        label=rf"Exact $2^N$ ($R^2={f_ex['r2']:.3f}$)",
+    )
+    ax_a.set_xlim(275.0, 378.0)
+    ax_a.set_ylim(13.5, 54.0)
+    ax_a.set_xlabel("Temperature (K)")
+    ax_a.set_ylabel(r"$C_p$ (kJ mol$^{-1}$ K$^{-1}$)")
+    ax_a.set_title("A  pfACBP DSC fit ($L=2$)", loc="left", fontsize=11.0, fontweight="bold", pad=6)
+    ax_a.spines["top"].set_visible(False)
+    ax_a.spines["right"].set_visible(False)
+    ax_a.legend(
+        frameon=False,
+        fontsize=7.8,
+        loc="upper right",
+        bbox_to_anchor=(1.03, 1.0),
+        handlelength=1.4,
+        handletextpad=0.45,
+    )
+
+    # --- (B) 1D FES at T_peak ---
+    ax_b = fig.add_subplot(gs[0, 1])
+    ax_b.plot(
+        f_wl["res_tm"].rc_fraction,
+        f_wl["res_tm"].fes_1d,
+        color=c_wl,
+        lw=2.0,
+        label=rf"DSAw/L ($\Delta G^\ddagger={f_wl['met_tm'].barrier_kt:.2f}\,RT$)",
+    )
+    ax_b.plot(
+        f_ex["res_tm"].rc_fraction,
+        f_ex["res_tm"].fes_1d,
+        color=c_ex,
+        ls="--",
+        lw=1.8,
+        label=rf"Exact $2^N$ ($\Delta G^\ddagger={f_ex['met_tm'].barrier_kt:.2f}\,RT$)",
+    )
+    fes_wl = f_wl["res_tm"].fes_1d
+    ax_b.set_xlim(0.0, 1.0)
+    ax_b.set_ylim(-1.0, max(20.0, float(np.nanmax(fes_wl[1:])) * 1.12))
+    ax_b.set_xlabel(r"Fraction of native blocks ($n / N_b$)")
+    ax_b.set_ylabel(r"Free energy (kJ mol$^{-1}$)")
+    ax_b.set_title(
+        f"B  1D FES at {f_wl['T_peak']:.0f} K",
+        loc="left",
+        fontsize=11.0,
+        fontweight="bold",
+        pad=6,
+    )
+    ax_b.spines["top"].set_visible(False)
+    ax_b.spines["right"].set_visible(False)
+    ax_b.legend(frameon=False, fontsize=8.4, loc="upper left")
+
+    # --- (C) Residue folding pathway p_i(n) (DSAw/L) ---
+    ax_c = fig.add_subplot(gs[0, 2])
+    fpath = f_wl["res_tm"].folding_pathway
+    n_res = fpath.shape[0]
+    im_c = ax_c.imshow(
+        fpath,
+        origin="lower",
+        aspect="auto",
+        extent=[0.0, 1.0, 0.5, n_res + 0.5],
+        cmap=FOLDING_CMAP,
+        vmin=0.0,
+        vmax=1.0,
+        interpolation="nearest",
+    )
+    ax_c.set_xlim(0.0, 1.0)
+    ax_c.set_ylim(0.5, n_res + 0.5)
+    ax_c.set_xlabel(r"Fraction of native blocks ($n / N_b$)")
+    ax_c.set_ylabel("Residue index")
+    ax_c.set_title(
+        r"C  Folding pathway $p_i(n)$ (DSAw/L)",
+        loc="left",
+        fontsize=11.0,
+        fontweight="bold",
+        pad=6,
+    )
+
+    pos_c = ax_c.get_position()
+    cax = fig.add_axes([pos_c.x1 + 0.014, pos_c.y0, 0.014, pos_c.height])
+    cb = fig.colorbar(im_c, cax=cax)
+    cb.set_ticks([0.0, 0.5, 1.0])
+    cb.ax.tick_params(labelsize=9.5)
+    cb.ax.set_title(r"$p_i(n)$", fontsize=10.2, pad=5)
+
+    for dest, stem in (
+        (MANUSCRIPT_FIG_DIR, "figS2_pfacbp_dsc"),
+        (OUT_DIR, "pfacbp_dsc_v1"),
+    ):
+        fig.savefig(dest / f"{stem}.pdf")
+        fig.savefig(dest / f"{stem}.png", dpi=300)
+    plt.close(fig)
+    print("Saved figS2_pfacbp_dsc.pdf/.png and pfacbp_dsc_v1.pdf/.png")
+
+
 if __name__ == "__main__":
     build_fes_figure("residue")
     build_fes_figure("block")
+    build_pfacbp_dsc_figure()
