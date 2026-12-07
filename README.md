@@ -1,5 +1,6 @@
 # pyWSME
 
+[![PyPI](https://img.shields.io/pypi/v/pywsme.svg)](https://pypi.org/project/pywsme/)
 [![CI](https://github.com/BioKT/pyWSME/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/BioKT/pyWSME/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/BioKT/pyWSME/branch/main/graph/badge.svg)](https://codecov.io/gh/BioKT/pyWSME)
 
@@ -30,11 +31,19 @@ Every solver runs at both **single-residue (non-block, `level="residue"`)** and 
 ## Installation
 
 ```bash
-# Core package (numpy, scipy, matplotlib)
-pip install -e .
+# Core package from PyPI (numpy, scipy, matplotlib)
+pip install pywsme
 
-# With optional DSSP secondary-structure assignment (mdtraj),
-# missing-residue completion (pdbfixer / openmm), and test suite:
+# With optional DSSP secondary-structure assignment (mdtraj)
+# and missing-residue completion (pdbfixer / openmm):
+pip install "pywsme[dssp,prep]"
+```
+
+For development (editable install from a local clone):
+
+```bash
+git clone https://github.com/BioKT/pyWSME.git
+cd pyWSME
 pip install -e ".[dssp,prep,test]"
 ```
 
