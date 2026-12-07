@@ -11,6 +11,7 @@ from .structure import (
     parse_pdb,
     parse_cif,
     parse_structure,
+    complete_structure,
     parse_stride,
     compute_secondary_structure,
     compute_contact_map,
@@ -18,6 +19,7 @@ from .structure import (
     build_blocks,
 )
 from .model import (
+    VALID_ENTROPY_MODES,
     VALID_METHODS,
     VALID_LEVELS,
     CouplingResult,
@@ -28,6 +30,7 @@ from .model import (
     analyze_landscape,
     kramers_log_folding_rate,
 )
+from .dsc import BASELINE_N_COEF, fit_dsc_cp
 from .kinetics import (
     SecondaryStructureElement,
     TransitionPathResult,
@@ -48,16 +51,20 @@ from .plotting import (
 
 __all__ = [
     "__version__",
+    "fit_dsc_cp",
+    "BASELINE_N_COEF",
     "ProteinStructure",
     "ContactMap",
     "parse_pdb",
     "parse_cif",
     "parse_structure",
+    "complete_structure",
     "parse_stride",
     "compute_secondary_structure",
     "compute_contact_map",
     "recommend_block_size",
     "build_blocks",
+    "VALID_ENTROPY_MODES",
     "VALID_METHODS",
     "VALID_LEVELS",
     "CouplingResult",

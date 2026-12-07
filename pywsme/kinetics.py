@@ -10,7 +10,13 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from .model import WSMEModel, _build_prefix_2d, _rect_sum, analyze_landscape
+from .model import (
+    WSMEModel,
+    _build_interaction_prefix,
+    _build_prefix_2d,
+    _rect_sum,
+    analyze_landscape,
+)
 
 
 @dataclass(frozen=True)
@@ -60,12 +66,18 @@ class TransitionPathResult:
         Time unit label (``"a.u. (1/k0)"`` or ``"us"``).
     n_units : int
         Total number of folding units (residues or blocks).
+    q_unfolded, q_folded : float or None
+        Boundaries on the fraction of native contacts :math:`Q` when the
+        transition paths were defined on :math:`Q` (``None`` when defined on
+        :math:`n`; ``rc_unfolded``/``rc_folded`` are then ``None``).
+    traj_q : np.ndarray or None
+        :math:`Q(t)` along the stored trajectory.
     """
 
     temperature: float
     n_paths: int
-    rc_unfolded: int
-    rc_folded: int
+    rc_unfolded: Optional[int]
+    rc_folded: Optional[int]
     tp_times: np.ndarray
     elements: List[SecondaryStructureElement]
     mechanism_counts: Dict[str, int]
@@ -77,6 +89,9 @@ class TransitionPathResult:
     n_units: int = 1
     traj_time: Optional[np.ndarray] = None
     traj_rc: Optional[np.ndarray] = None
+    q_unfolded: Optional[float] = None
+    q_folded: Optional[float] = None
+    traj_q: Optional[np.ndarray] = None
 
     def plot_summary(self, **kwargs):
         """Plot the 3-panel transition-path summary figure.
@@ -245,6 +260,29 @@ def _element_formed(res_state: np.ndarray, elem: SecondaryStructureElement) -> b
             run = 0
     return False
 
+def _state_q_fast(
+    islands: List[Tuple[int, int]],
+    loop_closed: bool,
+    pc: list,
+    inv_total: float,
+) -> float:
+    """Fraction of native contacts :math:`Q` formed in a WSME microstate.
+
+    Uses the same (upper-triangular, diagonal-inclusive) contact map and the
+    same island/loop rules as the energy in :func:`_state_log_weight_fast`:
+    contacts within each native island are formed, and contacts between the
+    two islands are formed only when the loop between them is closed.
+    """
+    q = 0.0
+    for a, b in islands:
+        b1 = b + 1
+        q += pc[b1][b1] - pc[a][b1] - pc[b1][a] + pc[a][a]
+    if loop_closed and len(islands) == 2:
+        (a1, b1), (a2, b2) = islands[0], islands[1]
+        b1p, b2p = b1 + 1, b2 + 1
+        q += pc[b1p][b2p] - pc[a1][b2p] - pc[b1p][a2] + pc[a1][a2]
+    return q * inv_total
+
 
 def simulate_transition_paths(
     model: WSMEModel,
@@ -256,19 +294,39 @@ def simulate_transition_paths(
     n_bins: int = 50,
     rc_unfolded: Optional[int] = None,
     rc_folded: Optional[int] = None,
+    q_unfolded: Optional[float] = None,
+    q_folded: Optional[float] = None,
     elements: Optional[List[SecondaryStructureElement]] = None,
     k0_per_us: Optional[float] = None,
     max_traj_points: int = 8000,
     seed: int = 42,
 ) -> TransitionPathResult:
-    """Sample folding transition paths via Gillespie KMC on the WSME graph."""
+    """Sample folding transition paths via Gillespie KMC on the WSME graph.
+
+    Transition paths are defined on the number of native units :math:`n`
+    (``rc_unfolded``/``rc_folded``; unfolded :math:`n \\le n_U`, folded
+    :math:`n \\ge n_F`) or, when both ``q_unfolded`` and ``q_folded`` are
+    given, on the fraction of native contacts :math:`Q` (unfolded
+    :math:`Q < Q_U`, folded :math:`Q \\ge Q_F`). A transition path is a
+    segment that leaves the unfolded region and reaches the folded region
+    without returning to the unfolded region.
+    """
+    use_q = q_unfolded is not None or q_folded is not None
+    if use_q:
+        if q_unfolded is None or q_folded is None:
+            raise ValueError("give both q_unfolded and q_folded")
+        if not 0.0 < float(q_unfolded) < float(q_folded) <= 1.0:
+            raise ValueError("need 0 < q_unfolded < q_folded <= 1")
+        if rc_unfolded is not None or rc_folded is not None:
+            raise ValueError("give either rc_* or q_* boundaries, not both")
+        q_unfolded, q_folded = float(q_unfolded), float(q_folded)
     T = model.params.temperature if temperature is None else float(temperature)
     p = model.params
     RT = p.gas_constant * T
     N, log_z_unit, unit_res_counts, unit_to_res, _ = model._unit_metadata(level)
     n_res = model.structure.n_res
 
-    if rc_unfolded is None or rc_folded is None:
+    if not use_q and (rc_unfolded is None or rc_folded is None):
         res_eq = model.solve_dsawl(
             temperature=T, level=level, compute_pathway=False, compute_2d=False
         )
@@ -297,11 +355,13 @@ def simulate_transition_paths(
     emap = model._screened_elec_matrix(T, level=level)
     pe = _build_prefix_2d(eps).tolist()
     pc = _build_prefix_2d(cmap).tolist()
-    pel = _build_prefix_2d(np.abs(emap)).tolist()
+    pint = _build_interaction_prefix(cmap, emap).tolist()
+    q_total = float(np.sum(cmap))
+    inv_q_total = 1.0 / q_total if q_total > 0.0 else 0.0
     ps = np.concatenate(([0.0], np.cumsum(log_z_unit))).tolist()
     pr = np.concatenate(([0], np.cumsum(unit_res_counts))).tolist()
     inv_RT = 1.0 / RT
-    log_zvalc = (p.delta_s + p.delta_delta_s) / p.gas_constant
+    log_zvalc = p.loop_entropy_log_weight()
 
     rng = np.random.default_rng(seed)
     from math import exp as exp_fn
@@ -312,7 +372,16 @@ def simulate_transition_paths(
     loop_closed = False
     curr_lw = 0.0
     curr_rc = 0
+    curr_q = 0.0
 
+    def _in_unfolded(rc, q):
+        return q < q_unfolded if use_q else rc <= rc_unfolded
+
+    def _in_folded(rc, q):
+        return q >= q_folded if use_q else rc >= rc_folded
+
+    curr_in_u = _in_unfolded(curr_rc, curr_q)
+    from_unfolded = curr_in_u
     in_tp = False
     tp_states: List[np.ndarray] = []
     tp_dts: List[float] = []
@@ -329,6 +398,7 @@ def simulate_transition_paths(
     elapsed_time = 0.0
     traj_time_list: List[float] = [0.0]
     traj_rc_list: List[int] = [0]
+    traj_q_list: List[float] = [0.0]
 
     for _ in range(max_steps):
         if len(tp_times) >= n_paths:
@@ -351,9 +421,8 @@ def simulate_transition_paths(
                 (a1, b1), (a2, b2) = new_islands[0], new_islands[1]
                 b1p, b2p = b1 + 1, b2 + 1
                 has_inter = (
-                    (pc[b1p][b2p] - pc[a1][b2p] - pc[b1p][a2] + pc[a1][a2]) != 0.0
-                    or (pel[b1p][b2p] - pel[a1][b2p] - pel[b1p][a2] + pel[a1][a2]) != 0.0
-                )
+                    pint[b1p][b2p] - pint[a1][b2p] - pint[b1p][a2] + pint[a1][a2]
+                ) > 0
                 if not has_inter:
                     new_loop = False
 
@@ -370,9 +439,8 @@ def simulate_transition_paths(
             (a1, b1), (a2, b2) = islands[0], islands[1]
             b1p, b2p = b1 + 1, b2 + 1
             has_inter = (
-                (pc[b1p][b2p] - pc[a1][b2p] - pc[b1p][a2] + pc[a1][a2]) != 0.0
-                or (pel[b1p][b2p] - pel[a1][b2p] - pel[b1p][a2] + pel[a1][a2]) != 0.0
-            )
+                pint[b1p][b2p] - pint[a1][b2p] - pint[b1p][a2] + pint[a1][a2]
+            ) > 0
             if has_inter:
                 new_loop = not loop_closed
                 new_lw = _state_log_weight_fast(
@@ -386,7 +454,7 @@ def simulate_transition_paths(
 
         dt = float(rng.exponential(1.0 / total_rate)) / k_scale
 
-        if curr_rc <= rc_unfolded:
+        if curr_in_u:
             pre_tp_acc += state[unit_to_res] * dt
             pre_tp_time += dt
 
@@ -413,16 +481,20 @@ def simulate_transition_paths(
         islands = new_islands
         loop_closed = new_loop
         curr_lw = new_lw
+        curr_q = _state_q_fast(islands, loop_closed, pc, inv_q_total)
+        curr_in_u = _in_unfolded(curr_rc, curr_q)
 
         if len(traj_time_list) < max_traj_points:
             traj_time_list.append(elapsed_time)
             traj_rc_list.append(curr_rc)
+            traj_q_list.append(curr_q)
 
-        if curr_rc <= rc_unfolded:
+        if curr_in_u:
             in_tp = False
+            from_unfolded = True
             tp_states.clear()
             tp_dts.clear()
-        elif curr_rc >= rc_folded:
+        elif _in_folded(curr_rc, curr_q):
             if in_tp and tp_dts:
                 dts_arr = np.asarray(tp_dts, dtype=np.float64)
                 t_tot = float(dts_arr.sum())
@@ -461,11 +533,13 @@ def simulate_transition_paths(
                         mech_counter[order_str] += 1
 
             in_tp = False
+            from_unfolded = False
             tp_states.clear()
             tp_dts.clear()
-        else:
-            if not in_tp and len(tp_states) == 0 and curr_rc == rc_unfolded + 1:
-                in_tp = True
+        elif not in_tp and from_unfolded:
+            # First step out of the unfolded region; excursions that start
+            # from the folded side are not transition paths.
+            in_tp = True
 
     n_collected = len(tp_times)
     tp_profile = (
@@ -510,4 +584,7 @@ def simulate_transition_paths(
         n_units=N,
         traj_time=np.asarray(traj_time_list, dtype=np.float64),
         traj_rc=np.asarray(traj_rc_list, dtype=np.int32),
+        q_unfolded=q_unfolded if use_q else None,
+        q_folded=q_folded if use_q else None,
+        traj_q=np.asarray(traj_q_list, dtype=np.float64),
     )
